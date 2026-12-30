@@ -1,6 +1,6 @@
 import { removeVideoFile } from '../services/educationMedia.js';
 import EducationContent from '../models/EducationContent.js';
-import { v4 as uuidv4 } from 'uuid';
+import { randomUUID as uuidv4 } from 'node:crypto';
 
 export const createContent = async (req, res) => {
   try {

@@ -4,11 +4,9 @@ services:
   mongodb:
     image: mongo:7
     container_name: waste_management_db
-    ports:
-      - '27017:27017'
     environment:
       MONGO_INITDB_ROOT_USERNAME: admin
-      MONGO_INITDB_ROOT_PASSWORD: password123
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_PASSWORD:?Set a URL-safe MONGO_PASSWORD}
     volumes:
       - mongo_data:/data/db
     networks:
@@ -22,12 +20,14 @@ services:
       - education_videos:/app/uploads/education
     container_name: waste_management_backend
     ports:
-      - '5000:5000'
+      - '127.0.0.1:5000:5000'
     environment:
       NODE_ENV: production
       PORT: 5000
-      MONGODB_URI: mongodb://admin:password123@mongodb:27017/waste-management?authSource=admin
-      JWT_SECRET: your_jwt_secret_key_here_CHANGEME_PRODUCTION
+      MONGODB_URI: mongodb://admin:${MONGO_PASSWORD:?Set a URL-safe MONGO_PASSWORD}@mongodb:27017/waste-management?authSource=admin
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET}
+      MEDIA_STORAGE: mongodb
+      TRUST_PROXY_HOPS: '1'
       JWT_EXPIRATION: 7d
       BCRYPT_ROUNDS: 10
       CORS_ORIGIN: http://localhost:3000

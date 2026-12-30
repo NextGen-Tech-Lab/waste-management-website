@@ -1,0 +1,31 @@
+services:
+  - type: web
+    name: ecomanage-chennai
+    runtime: node
+    plan: free
+    region: singapore
+    autoDeployTrigger: off
+    buildCommand: npm ci --prefix backend --omit=dev && npm ci --prefix frontend --include=dev && npm run build --prefix frontend
+    startCommand: node backend/server.js
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: "24"
+      - key: NODE_ENV
+        value: production
+      - key: SERVE_FRONTEND
+        value: "1"
+      - key: TRUST_PROXY_HOPS
+        value: "1"
+      - key: MEDIA_STORAGE
+        value: mongodb
+      - key: MEDIA_BUDGET_BYTES
+        value: "100000000"
+      - key: JWT_SECRET
+        generateValue: true
+      - key: MONGODB_URI
+        sync: false
+      - key: INITIAL_ADMIN_EMAIL
+        sync: false
+      - key: INITIAL_ADMIN_PASSWORD
+        sync: false

@@ -33,6 +33,6 @@ router.get('/:id', authenticate, apiLimiter, getRouteById);
 router.post('/', authenticate, authorize('admin'), createLimiter, createRoute);
 router.post('/seed-demo/chennai', authenticate, authorize('admin'), createLimiter, seedChennaiDemoData);
 router.put('/:id/status', authenticate, authorize('admin'), updateRouteStatus);
-router.put('/:id/stop', authenticate, updateRouteStop);
+router.put('/:id/stop', authenticate, authorize('admin'), updateRouteStop);
 
 export default router;

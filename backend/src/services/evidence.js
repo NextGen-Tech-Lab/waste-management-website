@@ -1,3 +1,5 @@
+import { databaseMedia, saveMedia } from './cloudMedia.js';
+import { Readable } from 'node:stream';
 import { mkdir, readdir, stat, writeFile, rename, unlink } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
@@ -27,7 +29,11 @@ export function storePhotos(id, photos) {
     for (const [i, photo] of photos.entries()) {
       const { bytes, type } = decodePhoto(photo.url);
       let url;
-      if (process.env.LOCAL_EVIDENCE === '1') {
+      if (databaseMedia()) {
+        const name = id + '-' + i + '.' + type;
+        await saveMedia(name, 'image/' + type, bytes.length, () => Readable.from([bytes]));
+        url = 'mongo:' + name;
+      } else if (process.env.LOCAL_EVIDENCE === '1') {
         await mkdir(directory, { recursive: true });
         const name = id + '-' + i + '.' + type;
         const dest = directory + name;

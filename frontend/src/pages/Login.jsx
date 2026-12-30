@@ -161,7 +161,7 @@ const Login = () => {
                   autoComplete="username"
                   value={citizenData.email}
                   onChange={handleCitizenChange}
-                  placeholder="arjun.krishnan@ecocity.in"
+                  placeholder="Your email"
                   required
                 />
               </div>
@@ -174,14 +174,14 @@ const Login = () => {
                   autoComplete="current-password"
                   value={citizenData.password}
                   onChange={handleCitizenChange}
-                  placeholder="123456"
+                  placeholder="Password"
                   required
                 />
               </div>
 
-              <div className="inline-action-row">
+              {import.meta.env.DEV && <div className="inline-action-row">
                 <span className="register-link muted">Demo citizen login: arjun.krishnan@ecocity.in / 123456</span>
-              </div>
+              </div>}
 
               {loginError && (
                 <div className={`error-box${isRoleMismatch ? ' error-box--warn' : ''}`}>{loginError}</div>
@@ -219,7 +219,7 @@ const Login = () => {
                   autoComplete="username"
                   value={adminData.email}
                   onChange={handleAdminChange}
-                  placeholder="meera.iyer@ecocity.in"
+                  placeholder="Your work email"
                   required
                 />
               </div>
@@ -248,11 +248,11 @@ const Login = () => {
                 </span>
               </button>
 
-              <div className="inline-action-row">
+              {import.meta.env.DEV && <div className="inline-action-row">
                 <a className="register-link muted" href="#" onClick={(e) => e.preventDefault()}>
                   Demo admin login: meera.iyer@ecocity.in / 123456
                 </a>
-              </div>
+              </div>}
             </form>
           )}
         </section>
@@ -263,7 +263,7 @@ const Login = () => {
           <div>
             <div className="footer-brand">EcoManage India</div>
             <p className="footer-copy">
-              © 2026 EcoManage India. A Ministry of Housing and Urban Affairs Initiative.
+              © 2026 EcoManage India. Student demonstration · Use sample data only.
             </p>
           </div>
           <div className="footer-links">

@@ -1,7 +1,7 @@
 import Bin from '../models/Bin.js';
 import User from '../models/User.js';
 import { generateToken } from '../../config/jwt.js';
-import { v4 as uuidv4 } from 'uuid';
+import { randomUUID as uuidv4 } from 'node:crypto';
 
 function profileExtras(body, role) {
   const extras = {};
@@ -106,77 +106,11 @@ export const login = async (req, res) => {
     }
 
     const normalizedEmail = String(email).trim().toLowerCase();
-    const candidateEmails = [normalizedEmail];
-    const primaryDemoCitizenEmail = 'arjun.krishnan@ecocity.in';
-
-    // Keep demo citizen login stable across old hints and new realistic identity.
-    if (normalizedEmail === 'citizen@example.com' || normalizedEmail === 'user@example.com') {
-      candidateEmails.push(primaryDemoCitizenEmail);
-    }
-
-    if (normalizedEmail === primaryDemoCitizenEmail) {
-      candidateEmails.push('citizen@example.com', 'user@example.com');
-    }
-
-    // Keep admin demo login compatible with older seeded data.
-    if (normalizedEmail === 'admin@example.com') {
-      candidateEmails.push('meera.iyer@ecocity.in');
-    }
-
-    if (normalizedEmail === 'meera.iyer@ecocity.in') {
-      candidateEmails.push('admin@example.com');
-    }
-
-    const isDemoCitizenEmail =
-      normalizedEmail === primaryDemoCitizenEmail ||
-      normalizedEmail === 'citizen@example.com' ||
-      normalizedEmail === 'user@example.com';
-    const isAllowedDemoPassword = password === '123456' || password === '1234';
-
-    let user = null;
-    for (const candidateEmail of candidateEmails) {
-      // eslint-disable-next-line no-await-in-loop
-      user = await User.findOne({ email: candidateEmail }).select('+password');
-      if (user) {
-        break;
-      }
-    }
-
-    if (!user && isDemoCitizenEmail && isAllowedDemoPassword) {
-      user = new User({
-        userId: uuidv4(),
-        name: 'Arjun Krishnan',
-        email: primaryDemoCitizenEmail,
-        password: '123456',
-        phone: '+91 9876543210',
-        address: {
-          street: 'No. 18, Luz Church Road, Mylapore',
-          city: 'Chennai',
-          state: 'Tamil Nadu',
-          zipcode: '600004',
-          country: 'India',
-        },
-        role: 'user',
-      });
-
-      await user.save();
-      user = await User.findById(user._id).select('+password');
-    }
-
-    if (!user) {
-      return res.status(401).json({ message: 'Invalid credentials' });
-    }
-
-    let isPasswordValid = await user.matchPassword(password);
-
-    if (!isPasswordValid && isDemoCitizenEmail && isAllowedDemoPassword) {
-      user.password = '123456';
-      await user.save();
-      user = await User.findById(user._id).select('+password');
-      isPasswordValid = await user.matchPassword(password);
-    }
-
-    if (!isPasswordValid) {
+    const user = await User.findOne({ email: normalizedEmail }).select('+password');
+    const publicDemo = process.env.NODE_ENV === 'production' &&
+      (user?.role === 'admin' || ['arjun.krishnan@ecocity.in', 'citizen@example.com', 'user@example.com'].includes(normalizedEmail)) &&
+      ['1234', '123456'].includes(password);
+    if (!user?.isActive || publicDemo || typeof password !== 'string' || !(await user.matchPassword(password))) {
       return res.status(401).json({ message: 'Invalid credentials' });
     }
 

@@ -19,7 +19,8 @@ export default function CloudStatus({ data, offline }) {
   }
   return <article className="admin-health-card" style={{ overflowWrap: 'anywhere' }}>
     <h3>Cloud status · {degraded ? 'Degraded' : 'Ready'}</h3>
-    <p>{data.release} · {data.demo ? 'Local MongoDB and scoring service' : 'MongoDB'}</p>
+    <p>{data.release} · {data.demo ? 'Local MongoDB and scoring service' : data.database}</p>
+    <p>Application · {data.host} · Media · {data.media}</p>
     <p>Scoring · <strong>{scoring.source}</strong></p>
     <p>Pending · {scoring.pendingReports ?? '—'} scores · {scoring.pendingPhotos ?? '—'} photo uploads</p>
     <p>Last worker response · {time(scoring.lastSuccess)}</p>

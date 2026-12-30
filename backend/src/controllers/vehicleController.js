@@ -1,5 +1,5 @@
 import Vehicle from '../models/Vehicle.js';
-import { v4 as uuidv4 } from 'uuid';
+import { randomUUID as uuidv4 } from 'node:crypto';
 import { getNearbyVehicles as getNearbyVehiclesService, isValidCoordinates, calculateEstimatedTime } from '../services/locationService.js';
 
 export const getAllVehicles = async (req, res) => {

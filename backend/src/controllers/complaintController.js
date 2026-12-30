@@ -1,5 +1,6 @@
+import { sendMedia } from '../services/cloudMedia.js';
 import Complaint from '../models/Complaint.js';
-import { v4 as uuidv4 } from 'uuid';
+import { randomUUID as uuidv4 } from 'node:crypto';
 import { createHash } from 'node:crypto';
 import { processReport, recoverReports } from '../services/triage.js';
 import { decodePhoto, directory, storePhotos } from '../services/evidence.js';
@@ -207,6 +208,7 @@ export const getComplaintImage = async (req, res, next) => {
     const complaint = await Complaint.findOne(filter).select('attachments').lean();
     const attachment = complaint?.attachments[Number(req.params.index)];
     if (!attachment) return res.sendStatus(404);
+    if (attachment.url.startsWith('mongo:')) return await sendMedia(req, res, attachment.url.slice(6));
     if (/^private:[a-f0-9-]+\.(jpeg|png|webp)$/.test(attachment.url)) {
       res.set('Cache-Control', 'private, no-store');
       return res.sendFile(attachment.url.slice(8), { root: directory });

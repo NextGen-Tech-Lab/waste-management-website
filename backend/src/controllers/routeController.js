@@ -7,7 +7,7 @@ import { CHENNAI_CENTER, CHENNAI_BIN_SEED, CHENNAI_VEHICLE_SEED, LIVE_ROUTE_BLUE
 import Route from '../models/Route.js';
 import Vehicle from '../models/Vehicle.js';
 import Bin from '../models/Bin.js';
-import { v4 as uuidv4 } from 'uuid';
+import { randomUUID as uuidv4 } from 'node:crypto';
 
 let logisticsLiveState = null;
 
@@ -161,7 +161,11 @@ const getLiveSnapshot = (cachedVersion, admin = false) => {
   return {
     success: true,
     city: state.city,
-    operations: admin ? { comparisonAvailable: canCompare(), ...metrics, scoring, release: process.env.RELEASE_ID || 'local-phase-3',
+    operations: admin ? {
+      database: Bin.db.host?.endsWith('.mongodb.net') ? 'MongoDB Atlas' : 'MongoDB',
+      host: process.env.RENDER === 'true' ? 'Render' : process.env.HOST_LABEL || 'Node.js',
+      media: process.env.MEDIA_STORAGE === 'mongodb' ? 'GridFS' : process.env.LOCAL_EVIDENCE === '1' ? 'Local' : 'S3 + disk',
+      comparisonAvailable: canCompare(), ...metrics, scoring, release: process.env.RELEASE_ID || process.env.RENDER_GIT_COMMIT?.slice(0, 8) || 'local-phase-4',
       demo: process.env.LOCAL_DEMO === '1', baseline: metrics.ticks * 14 } : undefined,
     dispatch: admin ? state.dispatch : undefined,
     geometryVersion,
@@ -561,11 +565,10 @@ const ensureSimulationRunning = async () => {
 };
 
 // Seed once and recover outstanding work, but do not advance the fleet without viewers.
-initializeOnWake();
-async function initializeOnWake() {
+export async function initializeOnWake() {
   startingSimulation = initializeLogisticsLiveState().then(base => refresh(base));
   try { await startingSimulation; recoverReports(); }
-  catch (error) { console.error('Initial checkpoint:', error.message); }
+  catch (error) { console.error('Initial checkpoint:', error.message); throw error; }
   finally { startingSimulation = null; }
 }
 

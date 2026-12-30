@@ -4,7 +4,7 @@ import apiClient from '../services/apiClient.js';
 
 export default function ComplaintPhoto({ attachment, complaintId, index, small }) {
   const [photoUrl, setPhotoUrl] = useState('');
-  const privatePhoto = attachment.url.startsWith('private:') || /^https:\/\/[^/]+\.s3\.[^/]+\.amazonaws\.com\/complaints\//.test(attachment.url);
+  const privatePhoto = /^(private|mongo):/.test(attachment.url) || /^https:\/\/[^/]+\.s3\.[^/]+\.amazonaws\.com\/complaints\//.test(attachment.url);
   useEffect(() => {
     if (!privatePhoto) return;
     const controller = new AbortController();

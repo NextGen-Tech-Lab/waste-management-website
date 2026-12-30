@@ -1,0 +1,5 @@
+name = "ecomanage-triage"
+main = "triage.js"
+compatibility_date = "2026-01-01"
+workers_dev = true
+# Set SCORER_SECRET using the provider's secret settings.

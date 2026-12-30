@@ -1,6 +1,6 @@
 import 'dotenv/config';
 import { S3Client, GetObjectCommand, PutObjectCommand, HeadBucketCommand, ListObjectsV2Command } from '@aws-sdk/client-s3';
-import { v4 as uuidv4 } from 'uuid';
+import { randomUUID as uuidv4 } from 'node:crypto';
 
 export const AWS_REGION = process.env.AWS_REGION || 'ap-south-1';
 export const AWS_S3_BUCKET = process.env.AWS_S3_BUCKET || 'ecomanage-waste-ankur-2026';
