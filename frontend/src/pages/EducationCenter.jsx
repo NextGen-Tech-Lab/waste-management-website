@@ -301,7 +301,7 @@ const EducationCenter = () => {
                 <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 2, mb: 3, fontSize: '0.9rem', color: '#666' }}>
                   <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
                     <span>👁️</span>
-                    <span>{(currentVideo.views || 0).toLocaleString()} views</span>
+                    <span>{(currentVideo.views || 0).toLocaleString()} {currentVideo.views === 1 ? 'view' : 'views'}</span>
                   </Box>
                 </Box>
 

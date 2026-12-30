@@ -17,13 +17,15 @@ const offices = [
   },
 ];
 
-export default function CitizenContact() {
+export default function CitizenContact({ publicLink = false }) {
   const [view, setView] = useState(null);
   const navigate = useNavigate();
-  return <section className="card citizen-contact">
+  return <>
+    {publicLink ? <button onClick={() => setView('details')}>Contact Us</button> : <section className="card citizen-contact">
     <h3 className="card-title">Contact us</h3>
     <p>Report a waste collection issue or get in touch with a municipal office.</p>
     <button className="btn-edit" onClick={() => setView('choose')}>Contact us</button>
+    </section>}
     <Dialog open={Boolean(view)} onClose={() => setView(null)} fullWidth maxWidth="sm" aria-labelledby="citizen-contact-title">
       <DialogTitle id="citizen-contact-title">{view === 'details' ? 'Municipal contact details' : 'Contact us'}</DialogTitle>
       <DialogContent dividers>
@@ -48,9 +50,9 @@ export default function CitizenContact() {
           </section>)}
         </div>}
       </DialogContent>
-      <DialogActions>{view === 'details' && <Button onClick={() => setView('choose')}>Back</Button>}
+      <DialogActions>{!publicLink && view === 'details' && <Button onClick={() => setView('choose')}>Back</Button>}
         <Button onClick={() => setView(null)}>Close</Button>
       </DialogActions>
     </Dialog>
-  </section>;
+  </>;
 }

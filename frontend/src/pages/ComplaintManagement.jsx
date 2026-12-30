@@ -82,6 +82,8 @@ const INITIAL_FORM = {
   attachments: [],
 };
 
+const categoryName = value => CATEGORY_OPTIONS.find(option => option.value === value)?.label || value;
+
 const STATUS_LABELS = {
   pending: 'Pending',
   accepted: 'Accepted',
@@ -107,6 +109,13 @@ const ComplaintManagement = () => {
   const [readingPhotos, setReadingPhotos] = useState(false);
   const [decisionNote, setDecisionNote] = useState('');
   const isAdminRoute = location.pathname === '/admin/complaints';
+
+  // Consume the dashboard shortcut once. Refreshing should show the list, not a blank form.
+  useEffect(() => {
+    if (location.state?.createComplaint) {
+      navigate(location.pathname, { replace: true, state: null });
+    }
+  }, [location.pathname, location.state, navigate]);
 
   const [points, setPoints] = useState([]);
   const isPickupReport = ['overflowing_bin', 'missed_collection'].includes(formData.category);
@@ -293,25 +302,25 @@ const ComplaintManagement = () => {
     }} />;
 
   const handleSubmitComplaint = async () => {
-    if (!formData.category || !formData.subject || !formData.description) {
+    if (!formData.category || !formData.subject.trim() || !formData.description.trim()) {
       showMessage('Category, subject and description are required.', 'error');
       return;
     }
 
-    const latitude = Number(formData.location?.latitude);
-    const longitude = Number(formData.location?.longitude);
-    const hasLatitude = formData.location?.latitude !== '' && !Number.isNaN(latitude);
-    const hasLongitude = formData.location?.longitude !== '' && !Number.isNaN(longitude);
-
-    if ((formData.location?.latitude || formData.location?.longitude) && (!hasLatitude || !hasLongitude)) {
-      showMessage('Please enter valid numeric latitude and longitude.', 'error');
+    const latText = String(formData.location?.latitude ?? '').trim();
+    const lngText = String(formData.location?.longitude ?? '').trim();
+    const latitude = Number(latText);
+    const longitude = Number(lngText);
+    if ((latText || lngText) && (!latText || !lngText || !Number.isFinite(latitude) ||
+        !Number.isFinite(longitude) || Math.abs(latitude) > 90 || Math.abs(longitude) > 180)) {
+      showMessage('Enter latitude between −90 and 90 and longitude between −180 and 180, or clear both.', 'error');
       return;
     }
 
     const payload = {
       ...formData,
       binId: isPickupReport ? formData.binId || undefined : undefined,
-      location: hasLatitude && hasLongitude ? { latitude, longitude } : null,
+      location: latText && lngText ? { latitude, longitude } : null,
     };
 
     try {
@@ -395,6 +404,221 @@ const ComplaintManagement = () => {
     );
   };
 
+  const [lng, lat] = selectedComplaint?.location?.coordinates || [];
+  const complaintDialog = (
+      <Dialog open={openDialog} onClose={handleCloseDialog} maxWidth="md" fullWidth>
+        <DialogTitle sx={{ pb: 1 }}>
+          {selectedComplaint ? (isAdmin ? 'Review Complaint' : 'Complaint Details') : 'Raise New Complaint'}
+        </DialogTitle>
+        <Divider />
+        <DialogContent sx={{ pt: 2 }}>
+          {message && (
+            <Alert severity={messageType} sx={{ mb: 2 }} onClose={() => setMessage('')}>
+              {message}
+            </Alert>
+          )}
+          {!selectedComplaint && (
+            <Stack spacing={2}>
+              <FormControl fullWidth>
+                <InputLabel id="report-category">Category</InputLabel>
+                <Select labelId="report-category" name="category" value={formData.category} onChange={handleFormChange} label="Category">
+                  {CATEGORY_OPTIONS.map((option) => (
+                    <MenuItem key={option.value} value={option.value}>{option.label}</MenuItem>
+                  ))}
+                </Select>
+              </FormControl>
+
+              {pointField}
+              <TextField fullWidth label="Subject" name="subject" value={formData.subject} onChange={handleFormChange} />
+              <TextField
+                fullWidth
+                multiline
+                rows={4}
+                label="Description"
+                name="description"
+                value={formData.description}
+                onChange={handleFormChange}
+              />
+
+              <FormControl fullWidth>
+                <InputLabel id="report-severity">Severity</InputLabel>
+                <Select labelId="report-severity" name="severity" value={formData.severity} onChange={handleFormChange} label="Severity">
+                  {SEVERITY_OPTIONS.map((option) => (
+                    <MenuItem key={option.value} value={option.value}>{option.label}</MenuItem>
+                  ))}
+                </Select>
+              </FormControl>
+
+              <Box>
+                <Typography variant="subtitle2" sx={{ fontWeight: 700, mb: 1 }}>Location</Typography>
+                <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.2} sx={{ mb: 1.4 }}>
+                  <Button
+                    variant="outlined"
+                    onClick={handleAutoDetectLocation}
+                    disabled={locationLoading}
+                  >
+                    {locationLoading ? 'Detecting...' : 'Auto Detect Location'}
+                  </Button>
+                  <Button
+                    variant="text"
+                    onClick={() => {
+                      setFormData((prev) => ({
+                        ...prev,
+                        location: { latitude: '', longitude: '' },
+                      }));
+                    }}
+                  >
+                    Clear Coordinates
+                  </Button>
+                </Stack>
+                <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
+                  <TextField
+                    label="Latitude"
+                    name="latitude"
+                    value={formData.location?.latitude || ''}
+                    onChange={handleLocationChange}
+                    fullWidth
+                    placeholder="e.g. 12.9716"
+                  />
+                  <TextField
+                    label="Longitude"
+                    name="longitude"
+                    value={formData.location?.longitude || ''}
+                    onChange={handleLocationChange}
+                    fullWidth
+                    placeholder="e.g. 77.5946"
+                  />
+                </Stack>
+                <Typography variant="caption" sx={{ display: 'block', mt: 0.8, color: 'text.secondary' }}>
+                  Enter coordinates manually. Leave blank if location is unavailable.
+                </Typography>
+              </Box>
+
+              <Box>
+                <Typography variant="subtitle2" sx={{ fontWeight: 700, mb: 1 }}>
+                  Upload Complaint Images (up to 2)
+                </Typography>
+                <input
+                  accept="image/*"
+                  style={{ display: 'none' }}
+                  id="complaint-photo-input"
+                  type="file"
+                  disabled={readingPhotos || submitting}
+                  multiple
+                  onChange={handlePhotoUpload}
+                />
+                <label htmlFor="complaint-photo-input">
+                  <Button variant="outlined" component="span">Choose Image</Button>
+                </label>
+                <Typography variant="caption" sx={{ display: 'block', mt: 0.8, color: 'text.secondary' }}>
+                  Preview is shown below before submit.
+                </Typography>
+                {!!formData.attachments?.length && (
+                  <Stack direction="row" spacing={1.5} sx={{ mt: 2 }}>
+                    {formData.attachments.map((attachment, index) => (
+                      <Box key={`${attachment.url}-${index}`}>
+                        <Box
+                          component="img"
+                          src={attachment.url}
+                          alt={`Selected ${index + 1}`}
+                          sx={{
+                            width: 100,
+                            height: 100,
+                            objectFit: 'cover',
+                            borderRadius: 1,
+                            border: '1px solid #d6e6dc',
+                            display: 'block',
+                          }}
+                        />
+                        <Button size="small" onClick={() => removeAttachment(index)} sx={{ mt: 0.4 }}>
+                          Remove
+                        </Button>
+                      </Box>
+                    ))}
+                  </Stack>
+                )}
+              </Box>
+            </Stack>
+          )}
+
+          {selectedComplaint && (
+            <Stack spacing={2}>
+              <Typography variant="body2"><strong>Complaint ID:</strong> {selectedComplaint.complaintId}</Typography>
+              {selectedComplaint.evidencePending && <Alert severity="warning">Photos pending. Text report received.</Alert>}
+              {isAdmin && selectedComplaint.triage && <Alert severity="info">
+                {selectedComplaint.triage.state === 'pending' ? 'Recommendation pending' :
+                  'Priority ' + selectedComplaint.triage.score + '/100 · ' + selectedComplaint.triage.source +
+                  ' · ' + selectedComplaint.triage.reasons.join(' · ')}
+              </Alert>}
+              <Typography variant="body2"><strong>Subject:</strong> {selectedComplaint.subject}</Typography>
+              <Typography variant="body2"><strong>Description:</strong> {selectedComplaint.description}</Typography>
+              <Typography variant="body2"><strong>Category:</strong> {categoryName(selectedComplaint.category)}</Typography>
+              {Number.isFinite(lat) && Number.isFinite(lng) && (
+                <Typography variant="body2">
+                  <strong>Reported location</strong> {lat}, {lng} ·{' '}
+                  <a href={'https://www.google.com/maps/search/?api=1&query=' + lat + ',' + lng}
+                    target="_blank" rel="noopener noreferrer">Open in Google Maps</a>
+                </Typography>
+              )}
+              {selectedPoint && <Typography variant="body2">Collection point · {selectedPoint.address?.street} ({selectedPoint.binId})</Typography>}
+              <Typography variant="body2"><strong>Severity:</strong> {selectedComplaint.severity}</Typography>
+              <Typography variant="body2"><strong>Status:</strong> {STATUS_LABELS[selectedComplaint.status] || selectedComplaint.status}</Typography>
+
+              <Box>
+                <Typography variant="subtitle2" sx={{ mb: 1, fontWeight: 700 }}>Attached Image</Typography>
+                {renderAttachmentPreview(selectedComplaint)}
+              </Box>
+
+              {selectedComplaint.decisionReason && (
+                <Typography variant="body2">
+                  <strong>Admin Note:</strong> {selectedComplaint.decisionReason}
+                </Typography>
+              )}
+
+              {isAdmin && (
+                <TextField
+                  fullWidth
+                  multiline
+                  rows={3}
+                  label="Admin Note"
+                  value={decisionNote}
+                  onChange={(event) => setDecisionNote(event.target.value)}
+                  placeholder="Optional note for user visibility"
+                />
+              )}
+            </Stack>
+          )}
+        </DialogContent>
+        <DialogActions sx={{ px: 3, pb: 2, flexWrap: "wrap" }}>
+          <Button onClick={handleCloseDialog} disabled={submitting}>Close</Button>
+          {!selectedComplaint && <Button disabled={submitting || readingPhotos} onClick={saveDraft}>Save draft</Button>}
+
+          {!selectedComplaint && (
+            <Button variant="contained" onClick={handleSubmitComplaint} disabled={submitting || readingPhotos}>
+              Submit Complaint
+            </Button>
+          )}
+
+          {isAdmin && selectedComplaint && ['pending', 'assigned'].includes(selectedComplaint.status) && (
+            <>
+              <Button color="error" variant="outlined" onClick={() => handleAdminAction('reject')} disabled={submitting}>
+                Reject Complaint
+              </Button>
+              <Button variant="contained" onClick={() => handleAdminAction('accept')} disabled={submitting}>
+                Accept Complaint
+              </Button>
+            </>
+          )}
+
+          {isAdmin && selectedComplaint && selectedComplaint.status === 'accepted' && (
+            <Button color="success" variant="contained" onClick={() => handleAdminAction('fix')} disabled={submitting}>
+              Issue Fixed
+            </Button>
+          )}
+        </DialogActions>
+      </Dialog>
+  );
+
   if (isAdminRoute) {
     return (
       <div className="admin-dashboard">
@@ -457,7 +681,7 @@ const ComplaintManagement = () => {
           </Box>
 
       {outbox}
-      {message && (
+      {!openDialog && message && (
         <Alert severity={messageType} sx={{ mb: 3 }} onClose={() => setMessage('')}>
           {message}
         </Alert>
@@ -535,7 +759,7 @@ const ComplaintManagement = () => {
             {complaints.map((complaint) => (
               <TableRow key={complaint._id} hover>
                 <TableCell>{(complaint.complaintId || '').slice(0, 8)}</TableCell>
-                <TableCell>{complaint.category}</TableCell>
+                <TableCell>{categoryName(complaint.category)}</TableCell>
                 <TableCell sx={{ maxWidth: 240 }}>{complaint.subject}</TableCell>
                 <TableCell>{renderAttachmentPreview(complaint, true)}</TableCell>
                 <TableCell>
@@ -563,210 +787,7 @@ const ComplaintManagement = () => {
         </Table>
       </TableContainer>
 
-      <Dialog open={openDialog} onClose={handleCloseDialog} maxWidth="md" fullWidth>
-        <DialogTitle sx={{ pb: 1 }}>
-          {selectedComplaint ? (isAdmin ? 'Review Complaint' : 'Complaint Details') : 'Raise New Complaint'}
-        </DialogTitle>
-        <Divider />
-        <DialogContent sx={{ pt: 2 }}>
-          {message && (
-            <Alert severity={messageType} sx={{ mb: 2 }} onClose={() => setMessage('')}>
-              {message}
-            </Alert>
-          )}
-          {!selectedComplaint && (
-            <Stack spacing={2}>
-              <FormControl fullWidth>
-                <InputLabel>Category</InputLabel>
-                <Select name="category" value={formData.category} onChange={handleFormChange} label="Category">
-                  {CATEGORY_OPTIONS.map((option) => (
-                    <MenuItem key={option.value} value={option.value}>{option.label}</MenuItem>
-                  ))}
-                </Select>
-              </FormControl>
-
-              {pointField}
-              <TextField fullWidth label="Subject" name="subject" value={formData.subject} onChange={handleFormChange} />
-              <TextField
-                fullWidth
-                multiline
-                rows={4}
-                label="Description"
-                name="description"
-                value={formData.description}
-                onChange={handleFormChange}
-              />
-
-              <FormControl fullWidth>
-                <InputLabel>Severity</InputLabel>
-                <Select name="severity" value={formData.severity} onChange={handleFormChange} label="Severity">
-                  {SEVERITY_OPTIONS.map((option) => (
-                    <MenuItem key={option.value} value={option.value}>{option.label}</MenuItem>
-                  ))}
-                </Select>
-              </FormControl>
-
-              <Box>
-                <Typography variant="subtitle2" sx={{ fontWeight: 700, mb: 1 }}>Location</Typography>
-                <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.2} sx={{ mb: 1.4 }}>
-                  <Button
-                    variant="outlined"
-                    onClick={handleAutoDetectLocation}
-                    disabled={locationLoading}
-                  >
-                    {locationLoading ? 'Detecting...' : 'Auto Detect Location'}
-                  </Button>
-                  <Button
-                    variant="text"
-                    onClick={() => {
-                      setFormData((prev) => ({
-                        ...prev,
-                        location: { latitude: '', longitude: '' },
-                      }));
-                    }}
-                  >
-                    Clear Coordinates
-                  </Button>
-                </Stack>
-                <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
-                  <TextField
-                    label="Latitude"
-                    name="latitude"
-                    value={formData.location?.latitude || ''}
-                    onChange={handleLocationChange}
-                    fullWidth
-                    placeholder="e.g. 12.9716"
-                  />
-                  <TextField
-                    label="Longitude"
-                    name="longitude"
-                    value={formData.location?.longitude || ''}
-                    onChange={handleLocationChange}
-                    fullWidth
-                    placeholder="e.g. 77.5946"
-                  />
-                </Stack>
-                <Typography variant="caption" sx={{ display: 'block', mt: 0.8, color: 'text.secondary' }}>
-                  Enter coordinates manually. Leave blank if location is unavailable.
-                </Typography>
-              </Box>
-
-              <Box>
-                <Typography variant="subtitle2" sx={{ fontWeight: 700, mb: 1 }}>
-                  Upload Complaint Images (up to 2)
-                </Typography>
-                <input
-                  accept="image/*"
-                  style={{ display: 'none' }}
-                  id="complaint-photo-input"
-                  type="file"
-                  disabled={readingPhotos || submitting}
-                  multiple
-                  onChange={handlePhotoUpload}
-                />
-                <label htmlFor="complaint-photo-input">
-                  <Button variant="outlined" component="span">Choose Image</Button>
-                </label>
-                <Typography variant="caption" sx={{ display: 'block', mt: 0.8, color: 'text.secondary' }}>
-                  Preview is shown below before submit.
-                </Typography>
-                {!!formData.attachments?.length && (
-                  <Stack direction="row" spacing={1.5} sx={{ mt: 2 }}>
-                    {formData.attachments.map((attachment, index) => (
-                      <Box key={`${attachment.url}-${index}`}>
-                        <Box
-                          component="img"
-                          src={attachment.url}
-                          alt={`Selected ${index + 1}`}
-                          sx={{
-                            width: 100,
-                            height: 100,
-                            objectFit: 'cover',
-                            borderRadius: 1,
-                            border: '1px solid #d6e6dc',
-                            display: 'block',
-                          }}
-                        />
-                        <Button size="small" onClick={() => removeAttachment(index)} sx={{ mt: 0.4 }}>
-                          Remove
-                        </Button>
-                      </Box>
-                    ))}
-                  </Stack>
-                )}
-              </Box>
-            </Stack>
-          )}
-
-          {selectedComplaint && (
-            <Stack spacing={2}>
-              <Typography variant="body2"><strong>Complaint ID:</strong> {selectedComplaint.complaintId}</Typography>
-              {selectedComplaint.evidencePending && <Alert severity="warning">Photos pending. Text report received.</Alert>}
-              {isAdmin && selectedComplaint.triage && <Alert severity="info">
-                {selectedComplaint.triage.state === 'pending' ? 'Recommendation pending' :
-                  'Priority ' + selectedComplaint.triage.score + '/100 · ' + selectedComplaint.triage.source +
-                  ' · ' + selectedComplaint.triage.reasons.join(' · ')}
-              </Alert>}
-              <Typography variant="body2"><strong>Subject:</strong> {selectedComplaint.subject}</Typography>
-              <Typography variant="body2"><strong>Description:</strong> {selectedComplaint.description}</Typography>
-              <Typography variant="body2"><strong>Category:</strong> {selectedComplaint.category}</Typography>
-              {selectedPoint && <Typography variant="body2">Collection point · {selectedPoint.address?.street} ({selectedPoint.binId})</Typography>}
-              <Typography variant="body2"><strong>Severity:</strong> {selectedComplaint.severity}</Typography>
-              <Typography variant="body2"><strong>Status:</strong> {STATUS_LABELS[selectedComplaint.status] || selectedComplaint.status}</Typography>
-
-              <Box>
-                <Typography variant="subtitle2" sx={{ mb: 1, fontWeight: 700 }}>Attached Image</Typography>
-                {renderAttachmentPreview(selectedComplaint)}
-              </Box>
-
-              {selectedComplaint.decisionReason && (
-                <Typography variant="body2">
-                  <strong>Admin Note:</strong> {selectedComplaint.decisionReason}
-                </Typography>
-              )}
-
-              {isAdmin && (
-                <TextField
-                  fullWidth
-                  multiline
-                  rows={3}
-                  label="Admin Note"
-                  value={decisionNote}
-                  onChange={(event) => setDecisionNote(event.target.value)}
-                  placeholder="Optional note for user visibility"
-                />
-              )}
-            </Stack>
-          )}
-        </DialogContent>
-        <DialogActions sx={{ px: 3, pb: 2, flexWrap: "wrap" }}>
-          <Button onClick={handleCloseDialog} disabled={submitting}>Close</Button>
-          {!selectedComplaint && <Button disabled={submitting || readingPhotos} onClick={saveDraft}>Save draft</Button>}
-
-          {!selectedComplaint && (
-            <Button variant="contained" onClick={handleSubmitComplaint} disabled={submitting || readingPhotos}>
-              Submit Complaint
-            </Button>
-          )}
-
-          {isAdmin && selectedComplaint && ['pending', 'assigned'].includes(selectedComplaint.status) && (
-            <>
-              <Button color="error" variant="outlined" onClick={() => handleAdminAction('reject')} disabled={submitting}>
-                Reject Complaint
-              </Button>
-              <Button variant="contained" onClick={() => handleAdminAction('accept')} disabled={submitting}>
-                Accept Complaint
-              </Button>
-            </>
-          )}
-
-          {isAdmin && selectedComplaint && selectedComplaint.status === 'accepted' && (
-            <Button color="success" variant="contained" onClick={() => handleAdminAction('fix')} disabled={submitting}>
-              Issue Fixed
-            </Button>
-          )}
-        </DialogActions>
-      </Dialog>
+      {complaintDialog}
         </Container>
       </div>
     );
@@ -795,7 +816,7 @@ const ComplaintManagement = () => {
       </Box>
 
       {outbox}
-      {message && (
+      {!openDialog && message && (
         <Alert severity={messageType} sx={{ mb: 3 }} onClose={() => setMessage('')}>
           {message}
         </Alert>
@@ -873,7 +894,7 @@ const ComplaintManagement = () => {
             {complaints.map((complaint) => (
               <TableRow key={complaint._id} hover>
                 <TableCell data-label="ID">{(complaint.complaintId || '').slice(0, 8)}</TableCell>
-                <TableCell data-label="Category">{complaint.category}</TableCell>
+                <TableCell data-label="Category">{categoryName(complaint.category)}</TableCell>
                 <TableCell data-label="Subject" sx={{ maxWidth: 240 }}>{complaint.subject}</TableCell>
                 <TableCell data-label="Image">{renderAttachmentPreview(complaint, true)}</TableCell>
                 <TableCell data-label="Severity">
@@ -901,210 +922,7 @@ const ComplaintManagement = () => {
         </Table>
       </TableContainer>
 
-      <Dialog open={openDialog} onClose={handleCloseDialog} maxWidth="md" fullWidth>
-        <DialogTitle sx={{ pb: 1 }}>
-          {selectedComplaint ? (isAdmin ? 'Review Complaint' : 'Complaint Details') : 'Raise New Complaint'}
-        </DialogTitle>
-        <Divider />
-        <DialogContent sx={{ pt: 2 }}>
-          {message && (
-            <Alert severity={messageType} sx={{ mb: 2 }} onClose={() => setMessage('')}>
-              {message}
-            </Alert>
-          )}
-          {!selectedComplaint && (
-            <Stack spacing={2}>
-              <FormControl fullWidth>
-                <InputLabel>Category</InputLabel>
-                <Select name="category" value={formData.category} onChange={handleFormChange} label="Category">
-                  {CATEGORY_OPTIONS.map((option) => (
-                    <MenuItem key={option.value} value={option.value}>{option.label}</MenuItem>
-                  ))}
-                </Select>
-              </FormControl>
-
-              {pointField}
-              <TextField fullWidth label="Subject" name="subject" value={formData.subject} onChange={handleFormChange} />
-              <TextField
-                fullWidth
-                multiline
-                rows={4}
-                label="Description"
-                name="description"
-                value={formData.description}
-                onChange={handleFormChange}
-              />
-
-              <FormControl fullWidth>
-                <InputLabel>Severity</InputLabel>
-                <Select name="severity" value={formData.severity} onChange={handleFormChange} label="Severity">
-                  {SEVERITY_OPTIONS.map((option) => (
-                    <MenuItem key={option.value} value={option.value}>{option.label}</MenuItem>
-                  ))}
-                </Select>
-              </FormControl>
-
-              <Box>
-                <Typography variant="subtitle2" sx={{ fontWeight: 700, mb: 1 }}>Location</Typography>
-                <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.2} sx={{ mb: 1.4 }}>
-                  <Button
-                    variant="outlined"
-                    onClick={handleAutoDetectLocation}
-                    disabled={locationLoading}
-                  >
-                    {locationLoading ? 'Detecting...' : 'Auto Detect Location'}
-                  </Button>
-                  <Button
-                    variant="text"
-                    onClick={() => {
-                      setFormData((prev) => ({
-                        ...prev,
-                        location: { latitude: '', longitude: '' },
-                      }));
-                    }}
-                  >
-                    Clear Coordinates
-                  </Button>
-                </Stack>
-                <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
-                  <TextField
-                    label="Latitude"
-                    name="latitude"
-                    value={formData.location?.latitude || ''}
-                    onChange={handleLocationChange}
-                    fullWidth
-                    placeholder="e.g. 12.9716"
-                  />
-                  <TextField
-                    label="Longitude"
-                    name="longitude"
-                    value={formData.location?.longitude || ''}
-                    onChange={handleLocationChange}
-                    fullWidth
-                    placeholder="e.g. 77.5946"
-                  />
-                </Stack>
-                <Typography variant="caption" sx={{ display: 'block', mt: 0.8, color: 'text.secondary' }}>
-                  Enter coordinates manually. Leave blank if location is unavailable.
-                </Typography>
-              </Box>
-
-              <Box>
-                <Typography variant="subtitle2" sx={{ fontWeight: 700, mb: 1 }}>
-                  Upload Complaint Images (up to 2)
-                </Typography>
-                <input
-                  accept="image/*"
-                  style={{ display: 'none' }}
-                  id="complaint-photo-input"
-                  type="file"
-                  disabled={readingPhotos || submitting}
-                  multiple
-                  onChange={handlePhotoUpload}
-                />
-                <label htmlFor="complaint-photo-input">
-                  <Button variant="outlined" component="span">Choose Image</Button>
-                </label>
-                <Typography variant="caption" sx={{ display: 'block', mt: 0.8, color: 'text.secondary' }}>
-                  Preview is shown below before submit.
-                </Typography>
-                {!!formData.attachments?.length && (
-                  <Stack direction="row" spacing={1.5} sx={{ mt: 2 }}>
-                    {formData.attachments.map((attachment, index) => (
-                      <Box key={`${attachment.url}-${index}`}>
-                        <Box
-                          component="img"
-                          src={attachment.url}
-                          alt={`Selected ${index + 1}`}
-                          sx={{
-                            width: 100,
-                            height: 100,
-                            objectFit: 'cover',
-                            borderRadius: 1,
-                            border: '1px solid #d6e6dc',
-                            display: 'block',
-                          }}
-                        />
-                        <Button size="small" onClick={() => removeAttachment(index)} sx={{ mt: 0.4 }}>
-                          Remove
-                        </Button>
-                      </Box>
-                    ))}
-                  </Stack>
-                )}
-              </Box>
-            </Stack>
-          )}
-
-          {selectedComplaint && (
-            <Stack spacing={2}>
-              <Typography variant="body2"><strong>Complaint ID:</strong> {selectedComplaint.complaintId}</Typography>
-              {selectedComplaint.evidencePending && <Alert severity="warning">Photos pending. Text report received.</Alert>}
-              {isAdmin && selectedComplaint.triage && <Alert severity="info">
-                {selectedComplaint.triage.state === 'pending' ? 'Recommendation pending' :
-                  'Priority ' + selectedComplaint.triage.score + '/100 · ' + selectedComplaint.triage.source +
-                  ' · ' + selectedComplaint.triage.reasons.join(' · ')}
-              </Alert>}
-              <Typography variant="body2"><strong>Subject:</strong> {selectedComplaint.subject}</Typography>
-              <Typography variant="body2"><strong>Description:</strong> {selectedComplaint.description}</Typography>
-              <Typography variant="body2"><strong>Category:</strong> {selectedComplaint.category}</Typography>
-              {selectedPoint && <Typography variant="body2">Collection point · {selectedPoint.address?.street} ({selectedPoint.binId})</Typography>}
-              <Typography variant="body2"><strong>Severity:</strong> {selectedComplaint.severity}</Typography>
-              <Typography variant="body2"><strong>Status:</strong> {STATUS_LABELS[selectedComplaint.status] || selectedComplaint.status}</Typography>
-
-              <Box>
-                <Typography variant="subtitle2" sx={{ mb: 1, fontWeight: 700 }}>Attached Image</Typography>
-                {renderAttachmentPreview(selectedComplaint)}
-              </Box>
-
-              {selectedComplaint.decisionReason && (
-                <Typography variant="body2">
-                  <strong>Admin Note:</strong> {selectedComplaint.decisionReason}
-                </Typography>
-              )}
-
-              {isAdmin && (
-                <TextField
-                  fullWidth
-                  multiline
-                  rows={3}
-                  label="Admin Note"
-                  value={decisionNote}
-                  onChange={(event) => setDecisionNote(event.target.value)}
-                  placeholder="Optional note for user visibility"
-                />
-              )}
-            </Stack>
-          )}
-        </DialogContent>
-        <DialogActions sx={{ px: 3, pb: 2, flexWrap: "wrap" }}>
-          <Button onClick={handleCloseDialog} disabled={submitting}>Close</Button>
-          {!selectedComplaint && <Button disabled={submitting || readingPhotos} onClick={saveDraft}>Save draft</Button>}
-
-          {!selectedComplaint && (
-            <Button variant="contained" onClick={handleSubmitComplaint} disabled={submitting || readingPhotos}>
-              Submit Complaint
-            </Button>
-          )}
-
-          {isAdmin && selectedComplaint && ['pending', 'assigned'].includes(selectedComplaint.status) && (
-            <>
-              <Button color="error" variant="outlined" onClick={() => handleAdminAction('reject')} disabled={submitting}>
-                Reject Complaint
-              </Button>
-              <Button variant="contained" onClick={() => handleAdminAction('accept')} disabled={submitting}>
-                Accept Complaint
-              </Button>
-            </>
-          )}
-
-          {isAdmin && selectedComplaint && selectedComplaint.status === 'accepted' && (
-            <Button color="success" variant="contained" onClick={() => handleAdminAction('fix')} disabled={submitting}>
-              Issue Fixed
-            </Button>
-          )}
-        </DialogActions>
-      </Dialog>
+      {complaintDialog}
     </Container>
   );
 };

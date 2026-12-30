@@ -169,7 +169,7 @@ const NavBar = () => {
           <Button color="inherit" startIcon={<MenuIcon />} onClick={event => setMobileAnchor(event.currentTarget)}
             aria-haspopup="menu" aria-expanded={Boolean(mobileAnchor)} aria-controls={mobileAnchor ? 'citizen-menu' : undefined}
             sx={{ minHeight: 44 }}>Menu</Button>
-          <Menu id="citizen-menu" anchorEl={mobileAnchor} open={Boolean(mobileAnchor)} onClose={() => setMobileAnchor(null)}>
+          <Menu transitionDuration={0} id="citizen-menu" anchorEl={mobileAnchor} open={Boolean(mobileAnchor)} onClose={() => setMobileAnchor(null)}>
             {[
               ['Dashboard', isAdmin ? '/admin/dashboard' : '/user/dashboard'], ['Locate bins', '/user/bins'],
               ['Track vehicle', '/user/tracking'], ['Complaints', '/user/complaints'], ['Waste education', '/education'],
