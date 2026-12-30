@@ -19,8 +19,8 @@ const WasteTrackerCalculator = () => {
   };
 
   const addEntry = () => {
-    if (!formData.amount) {
-      alert('Please enter an amount');
+    if (!formData.date || !(Number(formData.amount) > 0)) {
+      alert('Please enter a date and a positive amount');
       return;
     }
     setEntries([...entries, { ...formData, id: Date.now() }]);

@@ -12,6 +12,7 @@ const CompostingCalculator = () => {
   const [result, setResult] = useState(null);
 
   const handleChange = (e) => {
+    setResult(null);
     setFormData({
       ...formData,
       [e.target.name]: e.target.value,
@@ -23,7 +24,7 @@ const CompostingCalculator = () => {
     const brown = parseFloat(formData.brownWaste) || 0;
     const days = parseFloat(formData.daysComposting) || 0;
 
-    if (green <= 0 || brown <= 0) {
+    if (green <= 0 || brown <= 0 || !Number.isInteger(days) || days < 0) {
       alert('Please enter valid amounts');
       return;
     }
@@ -34,7 +35,7 @@ const CompostingCalculator = () => {
 
     setResult({
       totalInput: totalInput.toFixed(2),
-      ratio: (green / brown).toFixed(2),
+      ratio: (brown / green).toFixed(2),
       progress: Math.min(compostProgress, 100).toFixed(1),
       estimatedOutput: estimatedCompost.toFixed(2),
       daysRemaining: Math.max(150 - days, 0),

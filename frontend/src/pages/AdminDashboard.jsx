@@ -1,3 +1,4 @@
+import PortalLinks from '../components/PortalLinks.jsx';
 import FleetComparison from '../components/FleetComparison';
 import CloudStatus from '../components/CloudStatus';
 import { watchFleet } from '../services/routeService';
@@ -572,10 +573,8 @@ const AdminDashboard = () => {
 
       <footer className="admin-footer">
         <div className="admin-footer-links">
-          <button type="button">Privacy Policy</button>
-          <button type="button">Compliance Standards</button>
-          <button type="button">Government Circulars</button>
-          <button type="button">Contact Support</button>
+          <PortalLinks />
+          <button type="button" onClick={() => navigate('/resources/policy-documents')}>Policy documents</button>
         </div>
         <p>© {new Date().getFullYear()} EcoManage India. All rights reserved.</p>
       </footer>

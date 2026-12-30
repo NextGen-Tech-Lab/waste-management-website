@@ -12,6 +12,7 @@ const CarbonFootprintCalculator = () => {
   const [result, setResult] = useState(null);
 
   const handleChange = (e) => {
+    setResult(null);
     setFormData({
       ...formData,
       [e.target.name]: e.target.value,
@@ -26,8 +27,13 @@ const CarbonFootprintCalculator = () => {
     // Monthly calculations
     const monthlyWaste = daily * 30;
     const monthlyRecycled = monthlyWaste * (recycling / 100);
-    const monthlyComposted = composting * 30;
-    const monthlyLandfill = monthlyWaste - monthlyRecycled - monthlyComposted;
+    const monthlyComposted = composting;
+    if (daily <= 0 || recycling < 0 || recycling > 100 || composting < 0 ||
+        monthlyRecycled + monthlyComposted > monthlyWaste + 1e-9) {
+      alert('Enter positive daily waste, a recycling rate of 0–100%, and monthly compost no greater than the remaining waste.');
+      return;
+    }
+    const monthlyLandfill = Math.max(0, monthlyWaste - monthlyRecycled - monthlyComposted);
 
     // CO2 calculations (kg CO2 per kg waste)
     const co2PerKgLandfill = 0.5; // 0.5 kg CO2 per kg to landfill

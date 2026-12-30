@@ -11,6 +11,7 @@ const RecyclingRateCalculator = () => {
   const [result, setResult] = useState(null);
 
   const handleChange = (e) => {
+    setResult(null);
     setFormData({
       ...formData,
       [e.target.name]: e.target.value,
@@ -26,8 +27,8 @@ const RecyclingRateCalculator = () => {
       return;
     }
 
-    if (recycled > total) {
-      alert('Recycled waste cannot be more than total waste');
+    if (recycled < 0 || recycled > total) {
+      alert('Recycled waste must be between zero and total waste');
       return;
     }
 

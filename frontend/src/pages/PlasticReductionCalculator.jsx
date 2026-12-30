@@ -7,11 +7,12 @@ const PlasticReductionCalculator = () => {
   const [formData, setFormData] = useState({
     bottlesPerWeek: '',
     bagsPerWeek: '',
-    bugsPerWeek: '',
+    cupsPerWeek: '',
   });
   const [result, setResult] = useState(null);
 
   const handleChange = (e) => {
+    setResult(null);
     setFormData({
       ...formData,
       [e.target.name]: e.target.value,
@@ -21,8 +22,12 @@ const PlasticReductionCalculator = () => {
   const calculatePlasticUsage = () => {
     const bottles = parseFloat(formData.bottlesPerWeek) || 0;
     const bags = parseFloat(formData.bagsPerWeek) || 0;
-    const cups = parseFloat(formData.bugsPerWeek) || 0;
+    const cups = parseFloat(formData.cupsPerWeek) || 0;
 
+    if (![bottles, bags, cups].every(count => Number.isSafeInteger(count) && count >= 0)) {
+      alert('Use whole numbers of items, zero or greater.');
+      return;
+    }
     const weeklyItems = bottles + bags + cups;
     const yearlyItems = weeklyItems * 52;
     const yearlyCO2 = yearlyItems * 0.1; // 0.1 kg CO2 per plastic item
@@ -37,7 +42,7 @@ const PlasticReductionCalculator = () => {
   };
 
   const resetCalculator = () => {
-    setFormData({ bottlesPerWeek: '', bagsPerWeek: '', bugsPerWeek: '' });
+    setFormData({ bottlesPerWeek: '', bagsPerWeek: '', cupsPerWeek: '' });
     setResult(null);
   };
 
@@ -129,9 +134,9 @@ const PlasticReductionCalculator = () => {
                 <TextField
                   fullWidth
                   label="Plastic Cups Per Week"
-                  name="bugsPerWeek"
+                  name="cupsPerWeek"
                   type="number"
-                  value={formData.bugsPerWeek}
+                  value={formData.cupsPerWeek}
                   onChange={handleChange}
                   placeholder="e.g., 10"
                   InputLabelProps={{ shrink: true }}

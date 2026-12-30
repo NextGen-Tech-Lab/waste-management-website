@@ -405,6 +405,9 @@ const ComplaintManagement = () => {
   };
 
   const [lng, lat] = selectedComplaint?.location?.coordinates || [];
+  const latestNote = selectedComplaint?.statusHistory?.findLast(entry =>
+    entry.status === selectedComplaint.status && ['accepted', 'rejected', 'fixed'].includes(entry.status)
+  )?.note || selectedComplaint?.decisionReason;
   const complaintDialog = (
       <Dialog open={openDialog} onClose={handleCloseDialog} maxWidth="md" fullWidth>
         <DialogTitle sx={{ pb: 1 }}>
@@ -569,9 +572,9 @@ const ComplaintManagement = () => {
                 {renderAttachmentPreview(selectedComplaint)}
               </Box>
 
-              {selectedComplaint.decisionReason && (
+              {latestNote && (
                 <Typography variant="body2">
-                  <strong>Admin Note:</strong> {selectedComplaint.decisionReason}
+                  <strong>Admin Note:</strong> {latestNote}
                 </Typography>
               )}
 

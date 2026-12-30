@@ -380,7 +380,7 @@ const UserDashboard = () => {
                   <span className="action-label">Track Vehicle</span>
                   <span className="action-desc">Follow the simulated truck</span>
                 </button>
-                <button className="action-card" onClick={() => handleNavigate('/user/complaints')}>
+                <button className="action-card" onClick={() => navigate('/user/complaints', { state: { createComplaint: true } })}>
                   <span className="action-icon">❗</span>
                   <span className="action-label">Lodge Complaint</span>
                   <span className="action-desc">Report littering or spills</span>
