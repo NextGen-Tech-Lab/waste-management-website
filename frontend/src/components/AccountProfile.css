@@ -1,0 +1,19 @@
+.account-form {display:grid;gap:24px;color:#23392d}
+.account-kicker {display:block;line-height:1.7;font-family:inherit;font-size:11px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:#426c53}
+.account-identity {display:flex;align-items:center;gap:18px;padding:18px;border:1px solid #d1e2d8;border-radius:12px;background:#f0f6f2}
+.account-identity strong,.account-identity small {display:block}
+.account-identity small {margin:3px 0;color:#506058}
+.account-photo-actions {display:flex;gap:14px;align-items:center;margin-top:8px}
+.account-upload,.account-photo-actions button {position:relative;cursor:pointer;color:#195736;line-height:1.5;font-family:inherit;font-size:14px;font-weight:600;background:none;border:0;padding:0;text-decoration:underline;text-underline-offset:3px}
+.account-upload input {position:absolute;inset:0;width:100%;opacity:0;cursor:pointer}
+.account-upload:focus-within {outline:2px solid #296741;outline-offset:3px}
+.account-form fieldset {min-width:0;margin:0;padding:12px 0 0;border:0;border-top:1px solid #dce4df}
+.account-form legend {font-weight:700;font-size:16px;padding:0 10px 0 0}
+.account-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.account-grid label {display:grid;gap:5px;font-size:13px;font-weight:600}
+.account-grid input,.account-grid select {box-sizing:border-box;width:100%;min-width:0;border:1px solid #adbbb2;border-radius:6px;background:white;padding:10px 11px;color:#23392d;font:inherit;font-weight:400;font-size:15px}
+.account-grid :is(input,select):focus {outline:2px solid #296741;outline-offset:1px}
+.account-grid input[readonly] {background:#f4f6f4;color:#536459}
+.account-wide {grid-column:1/-1}
+.account-photo {width:100%;height:100%;object-fit:cover;border-radius:50%;display:block}
+@media(max-width:500px){.account-grid{grid-template-columns:1fr}.account-identity{padding:12px;gap:12px}}

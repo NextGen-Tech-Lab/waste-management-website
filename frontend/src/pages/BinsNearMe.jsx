@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Box,
   Container,
@@ -14,24 +14,65 @@ import {
   FormControl,
   InputLabel,
   Select,
-  MenuItem,
   Dialog,
   DialogTitle,
   DialogContent,
   DialogActions,
+  Checkbox, FormControlLabel,
 } from '@mui/material';
-import { MapContainer, TileLayer, Marker, Popup, Polyline } from 'react-leaflet';
+import { MapContainer, TileLayer, Marker, Popup, Polyline, useMap } from 'react-leaflet';
 import 'leaflet/dist/leaflet.css';
 import L from 'leaflet';
 import binService from '../services/binService.js';
 
-// Fix Leaflet's default icon issue in React
-delete L.Icon.Default.prototype._getIconUrl;
-L.Icon.Default.mergeOptions({
-  iconRetinaUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon-2x.png',
-  iconUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon.png',
-  shadowUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-shadow.png',
-});
+import pinUrl from 'leaflet/dist/images/marker-icon.png';
+import pinRetinaUrl from 'leaflet/dist/images/marker-icon-2x.png';
+import pinShadowUrl from 'leaflet/dist/images/marker-shadow.png';
+
+const binIcon = L.icon({ iconUrl: pinUrl, iconRetinaUrl: pinRetinaUrl, shadowUrl: pinShadowUrl,
+  iconSize: [25, 41], iconAnchor: [12, 41], popupAnchor: [1, -34] });
+const originIcon = L.divIcon({ className: '', html: '<span style="display:block;width:16px;height:16px;border:3px solid white;border-radius:50%;background:#186639;box-shadow:0 0 0 2px #186639"></span>', iconSize: [16,16], iconAnchor: [8,8] });
+const defaults = { location: 'Chennai', nearestCount: 5, wasteType: '', availableOnly: false };
+const chennai = { latitude: 13.0827, longitude: 80.2707 };
+
+function FitBounds({ points }) {
+  const map = useMap();
+  useEffect(() => {
+    const fit = () => map.fitBounds(points, { padding: [28, 28], maxZoom: 16 });
+    fit();
+    const observer = new ResizeObserver(() => { map.invalidateSize(); fit(); });
+    observer.observe(map.getContainer());
+    return () => observer.disconnect();
+  }, [points, map]);
+  return null;
+}
+
+async function resolvePoint(query, bins, signal) {
+  const pair = query.match(/^([-+]?\d+(?:\.\d+)?)\s*,\s*([-+]?\d+(?:\.\d+)?)$/);
+  if (pair) {
+    const latitude = Number(pair[1]), longitude = Number(pair[2]);
+    if (Math.abs(latitude) > 90 || Math.abs(longitude) > 180) throw new Error('Enter a latitude between −90 and 90 and a longitude between −180 and 180.');
+    return { latitude, longitude };
+  }
+  const normalize = value => value.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  const name = normalize(query);
+  if (name === 'chennai') return chennai;
+  const matches = bins.filter(bin => {
+    const street = normalize(bin.address?.street || '');
+    return street && (street === name || normalize(street + ' ' + bin.address?.city) === name ||
+      (name.length >= 3 && (' ' + street + ' ').includes(' ' + name + ' ')));
+  });
+  if (matches.length === 1) {
+    const [longitude, latitude] = matches[0].location.coordinates;
+    return { latitude, longitude, displayName: matches[0].address.street };
+  }
+  const params = new URLSearchParams({ format: 'jsonv2', limit: '1', q: query });
+  const response = await fetch('https://nominatim.openstreetmap.org/search?' + params, { signal });
+  if (!response.ok) throw new Error('Place lookup is unavailable. Try a bin area or enter coordinates.');
+  const [place] = await response.json();
+  if (!place) throw new Error('Place not found. Try a more specific address or enter coordinates.');
+  return { latitude: Number(place.lat), longitude: Number(place.lon), displayName: place.display_name };
+}
 
 // Haversine formula to calculate distance between two coordinates in km
 const getDistanceKm = (lat1, lon1, lat2, lon2) => {
@@ -49,220 +90,101 @@ const getDistanceKm = (lat1, lon1, lat2, lon2) => {
 
 const BinsNearMe = () => {
   const [bins, setBins] = useState([]);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [resolvedLocation, setResolvedLocation] = useState(null);
-  const [autoDetecting, setAutoDetecting] = useState(false);
-  const [filters, setFilters] = useState({
-    location: '13.0827, 80.2707', // Default to Chennai center to match seed data
-    nearestCount: 5,
-    wasteType: '',
-  });
-
-  // Routing state
+  const [filters, setFilters] = useState(defaults);
   const [selectedBinPath, setSelectedBinPath] = useState(null);
   const [routeGeometry, setRouteGeometry] = useState(null);
   const [routingLoading, setRoutingLoading] = useState(false);
   const [routingError, setRoutingError] = useState('');
+  const searchRequest = useRef(null);
+  const routeRequest = useRef(null);
 
-  const geocodeLocation = async (locationName) => {
-    const response = await fetch(
-      `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&q=${encodeURIComponent(locationName)}`
-    );
-
-    if (!response.ok) {
-      throw new Error('Unable to resolve the location right now.');
-    }
-
-    const results = await response.json();
-    if (!Array.isArray(results) || results.length === 0) {
-      throw new Error('No coordinates found for that location. Try a more specific place name.');
-    }
-
-    return {
-      latitude: Number(results[0].lat),
-      longitude: Number(results[0].lon),
-      displayName: results[0].display_name,
-    };
-  };
-
-  const searchBins = async (latitude, longitude, filterObj = null) => {
+  async function search(criteria, detect = false) {
+    searchRequest.current?.abort();
+    const request = new AbortController();
+    searchRequest.current = request;
     setLoading(true);
     setError('');
+    setResolvedLocation(null);
+    setBins([]);
     try {
-      const searchFilters = filterObj || filters;
-      // Fetch all bins, optionally filtered by wasteType and status on the backend
-      const filtersForBackend = { status: 'active' };
-      if (searchFilters.wasteType) {
-        filtersForBackend.wasteType = searchFilters.wasteType;
+      const query = criteria.location.trim();
+      const count = Number(criteria.nearestCount);
+      if (!detect && !query) throw new Error('Enter an address, area or coordinates.');
+      if (!Number.isSafeInteger(count) || count < 1) throw new Error('Enter a positive whole number of bins.');
+      let point;
+      if (detect) {
+        if (!navigator.geolocation) throw new Error('Location is unavailable. Enter an area or coordinates.');
+        const position = await new Promise((resolve, reject) => navigator.geolocation.getCurrentPosition(resolve,
+          () => reject(new Error('Could not access your location. Allow location access or enter an area manually.')),
+          { timeout: 10000, maximumAge: 60000 }));
+        point = { latitude: position.coords.latitude, longitude: position.coords.longitude };
+        if (request.signal.aborted) return;
+        setFilters(prev => ({ ...prev, location: point.latitude + ', ' + point.longitude }));
       }
-      
-      const allBins = await binService.getAllBins(filtersForBackend);
-
-      // Perform distance calculation on the client side
-      // Removed radius limit to always show the N absolute nearest bins
-      
-      const binsWithDistance = allBins.map(bin => {
-        // Handle GeoJSON Point coordinates (longitude, latitude)
-        let binLat, binLng;
-        if (bin.location && bin.location.coordinates) {
-          binLng = bin.location.coordinates[0];
-          binLat = bin.location.coordinates[1];
-        }
-        
-        if (binLat !== undefined && binLng !== undefined) {
-          const distance = getDistanceKm(latitude, longitude, binLat, binLng);
-          return { ...bin, distance };
-        }
-        return null;
-      }).filter(bin => bin !== null);
-
-      // Sort by distance (closest first)
-      binsWithDistance.sort((a, b) => a.distance - b.distance);
-
-      const nearestCount = Math.max(1, Number(searchFilters.nearestCount) || 1);
-      setBins(binsWithDistance.slice(0, nearestCount));
-      setResolvedLocation({ latitude, longitude });
-    } catch (error) {
-      console.error('Failed to fetch bins:', error);
-      setError(error?.response?.data?.message || error.message || 'Failed to fetch nearby bins.');
-      setBins([]);
+      const all = await binService.getAllBins();
+      if (request.signal.aborted) return;
+      const mapped = all.filter(bin => bin.location?.coordinates?.length === 2 && bin.location.coordinates.every(Number.isFinite));
+      point ??= await resolvePoint(query, mapped, AbortSignal.any([request.signal, AbortSignal.timeout(10000)]));
+      if (request.signal.aborted) return;
+      const results = mapped.filter(bin => (!criteria.wasteType || bin.wasteType === criteria.wasteType) &&
+        (!criteria.availableOnly || (bin.status === 'active' && bin.currentFillLevel < 100)))
+        .map(bin => ({ ...bin, distance: getDistanceKm(point.latitude, point.longitude, bin.location.coordinates[1], bin.location.coordinates[0]) }))
+        .sort((left, right) => left.distance - right.distance);
+      setResolvedLocation(point);
+      setBins(results.slice(0, count));
+    } catch (err) {
+      if (!request.signal.aborted) setError(err.response?.data?.message || (err instanceof TypeError || err.name === 'TimeoutError' ? 'Search service unavailable. Try a listed area or coordinates, then search again.' : err.message));
     } finally {
-      setLoading(false);
+      if (!request.signal.aborted) setLoading(false);
     }
-  };
+  }
 
-  const handleFilterChange = (e) => {
-    const { name, value } = e.target;
-    setFilters((prev) => ({ ...prev, [name]: value }));
-  };
+  useEffect(() => {
+    search(defaults);
+    return () => { searchRequest.current?.abort(); routeRequest.current?.abort(); };
+  }, []);
 
-  const handleAutoDetect = () => {
-    setError('');
+  function handleFilterChange(event) {
+    const { name, value } = event.target;
+    setFilters(prev => ({ ...prev, [name]: value }));
+  }
 
-    if (!navigator.geolocation) {
-      setError('Your browser does not support location detection.');
-      return;
-    }
+  function closePath() {
+    routeRequest.current?.abort();
+    setSelectedBinPath(null);
+  }
 
-    setAutoDetecting(true);
-    navigator.geolocation.getCurrentPosition(
-      async (position) => {
-        const latitude = position.coords.latitude;
-        const longitude = position.coords.longitude;
-
-        setFilters((prev) => ({
-          ...prev,
-          location: 'Current location',
-        }));
-
-        try {
-          await searchBins(latitude, longitude, {
-            ...filters,
-            location: 'Current location',
-          });
-          setResolvedLocation({ latitude, longitude });
-        } finally {
-          setAutoDetecting(false);
-        }
-      },
-      (geoError) => {
-        setAutoDetecting(false);
-        setError(geoError.message || 'Unable to detect your location.');
-      },
-      {
-        enableHighAccuracy: true,
-        timeout: 10000,
-        maximumAge: 0,
-      }
-    );
-  };
-
-  const handleSearch = async () => {
-    const locationName = filters.location.trim();
-    const nearestCount = Number(filters.nearestCount);
-
-    if (!locationName) {
-      setError('Please enter a location to search from.');
-      return;
-    }
-
-    if (!Number.isFinite(nearestCount) || nearestCount <= 0) {
-      setError('Please enter a valid number of nearest bins to show.');
-      return;
-    }
-
-    if (locationName === 'Current location' && resolvedLocation) {
-      await searchBins(resolvedLocation.latitude, resolvedLocation.longitude, {
-        ...filters,
-        nearestCount,
-      });
-      return;
-    }
-
-    // Check if the input is a coordinate pair (e.g. "13.0827, 80.2707")
-    const coordMatch = locationName.match(/^(-?\d+(\.\d+)?),\s*(-?\d+(\.\d+)?)$/);
-    if (coordMatch) {
-      const latitude = parseFloat(coordMatch[1]);
-      const longitude = parseFloat(coordMatch[3]);
-      await searchBins(latitude, longitude, {
-        ...filters,
-        nearestCount,
-      });
-      return;
-    }
-
-    try {
-      const location = await geocodeLocation(locationName);
-      await searchBins(location.latitude, location.longitude, {
-        ...filters,
-        nearestCount,
-      });
-      setResolvedLocation(location);
-    } catch (searchError) {
-      console.error('Failed to resolve location:', searchError);
-      setError(searchError?.message || 'Failed to resolve location.');
-      setBins([]);
-    }
-  };
-
-  const handleShowPath = async (bin) => {
+  async function handleShowPath(bin) {
+    routeRequest.current?.abort();
+    const request = new AbortController();
+    routeRequest.current = request;
     setSelectedBinPath(bin);
     setRouteGeometry(null);
     setRoutingError('');
-    setRoutingLoading(true);
-
-    try {
-      const userLat = resolvedLocation.latitude;
-      const userLng = resolvedLocation.longitude;
-      const binLat = bin.location.coordinates[1];
-      const binLng = bin.location.coordinates[0];
-
-      // Use public OSRM driving route API
-      const response = await fetch(
-        `https://router.project-osrm.org/route/v1/driving/${userLng},${userLat};${binLng},${binLat}?overview=full&geometries=geojson`
-      );
-
-      if (!response.ok) {
-        throw new Error('Failed to fetch route');
-      }
-
-      const data = await response.json();
-      if (data.code === 'Ok' && data.routes.length > 0) {
-        const coords = data.routes[0].geometry.coordinates;
-        // OSRM returns [lon, lat], Leaflet expects [lat, lon]
-        const latLngs = coords.map((c) => [c[1], c[0]]);
-        setRouteGeometry(latLngs);
-      } else {
-        throw new Error('No route found');
-      }
-    } catch (err) {
-      console.error('Routing error:', err);
-      setRoutingError('Could not calculate a route to this bin.');
-    } finally {
+    const [lng, lat] = bin.location.coordinates;
+    if (getDistanceKm(resolvedLocation.latitude, resolvedLocation.longitude, lat, lng) < 0.01) {
       setRoutingLoading(false);
+      return;
     }
-  };
+    setRoutingLoading(true);
+    try {
+      const start = resolvedLocation.longitude + ',' + resolvedLocation.latitude;
+      const response = await fetch('https://router.project-osrm.org/route/v1/driving/' + start + ';' + lng + ',' + lat + '?overview=full&geometries=geojson',
+        { signal: AbortSignal.any([request.signal, AbortSignal.timeout(10000)]) });
+      if (!response.ok) throw new Error();
+      const data = await response.json();
+      const points = data.routes?.[0]?.geometry?.coordinates;
+      if (!points?.length) throw new Error();
+      if (!request.signal.aborted) setRouteGeometry(points.map(([x,y]) => [y,x]));
+    } catch {
+      if (!request.signal.aborted) setRoutingError('Road directions are unavailable. The map shows the start and bin locations.');
+    } finally {
+      if (!request.signal.aborted) setRoutingLoading(false);
+    }
+  }
 
   const getStatusColor = (status) => {
     switch (status) {
@@ -301,7 +223,7 @@ const BinsNearMe = () => {
       {/* Filters */}
       <Card sx={{ boxShadow: 2, mb: 4 }}>
         <CardContent>
-          <Grid container spacing={2} alignItems="flex-end">
+          <Grid component="form" onSubmit={event => { event.preventDefault(); search(filters); }} container spacing={2} alignItems="flex-end">
             <Grid item xs={12} sm={6} md={4}>
               <TextField
                 fullWidth
@@ -309,13 +231,13 @@ const BinsNearMe = () => {
                 name="location"
                 value={filters.location}
                 onChange={handleFilterChange}
-                placeholder="e.g. Connaught Place, New Delhi"
+                placeholder="e.g. Mylapore or 13.0827, 80.2707"
               />
             </Grid>
             <Grid item xs={12} sm={6} md={4}>
               <TextField
                 fullWidth
-                label="N nearest bins"
+                label="Number of nearest bins"
                 name="nearestCount"
                 type="number"
                 inputProps={{ min: 1, step: 1 }}
@@ -327,28 +249,28 @@ const BinsNearMe = () => {
               <Button
                 fullWidth
                 variant="outlined"
-                onClick={handleAutoDetect}
-                disabled={loading || autoDetecting}
+                onClick={() => search(filters, true)}
+                disabled={loading}
                 sx={{ height: '56px' }}
               >
-                {autoDetecting ? 'Detecting...' : 'Auto Detect My Location'}
+                Use my location
               </Button>
             </Grid>
             <Grid item xs={12} sm={6} md={4}>
               <FormControl fullWidth>
-                <InputLabel>Waste Type</InputLabel>
-                <Select
+                <InputLabel shrink htmlFor="locator-waste-type">Waste type</InputLabel>
+                <Select native notched inputProps={{ id: 'locator-waste-type' }}
                   name="wasteType"
                   value={filters.wasteType}
                   onChange={handleFilterChange}
                   label="Waste Type"
                 >
-                  <MenuItem value="">All Types</MenuItem>
-                  <MenuItem value="organic">Organic</MenuItem>
-                  <MenuItem value="plastic">Plastic</MenuItem>
-                  <MenuItem value="mixed">Mixed</MenuItem>
-                  <MenuItem value="hazardous">Hazardous</MenuItem>
-                  <MenuItem value="recyclable">Recyclable</MenuItem>
+                  <option value="">All Types</option>
+                  <option value="organic">Organic</option>
+                  <option value="plastic">Plastic</option>
+                  <option value="mixed">Mixed</option>
+                  <option value="hazardous">Hazardous</option>
+                  <option value="recyclable">Recyclable</option>
                 </Select>
               </FormControl>
             </Grid>
@@ -356,16 +278,17 @@ const BinsNearMe = () => {
               <Button
                 fullWidth
                 variant="contained"
-                onClick={handleSearch}
+                type="submit"
                 disabled={loading}
               >
                 {loading ? 'Searching...' : 'Search'}
               </Button>
             </Grid>
           </Grid>
+          <FormControlLabel control={<Checkbox checked={filters.availableOnly} onChange={e => setFilters(prev => ({ ...prev, availableOnly: e.target.checked }))} />} label="Accepting waste only" />
           {resolvedLocation && (
             <Typography variant="body2" sx={{ mt: 2, color: 'text.secondary' }}>
-              Search point: {resolvedLocation.latitude.toFixed(6)}, {resolvedLocation.longitude.toFixed(6)}
+              Search point: {resolvedLocation.displayName && resolvedLocation.displayName + ' · '}{resolvedLocation.latitude.toFixed(6)}, {resolvedLocation.longitude.toFixed(6)}
             </Typography>
           )}
         </CardContent>
@@ -391,7 +314,7 @@ const BinsNearMe = () => {
                   <CardContent>
                     <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'start', mb: 2 }}>
                       <Typography variant="h6" sx={{ fontWeight: 'bold' }}>
-                        Bin {bin.binId?.slice(0, 8)}
+                        Bin {bin.binId}
                       </Typography>
                       <Chip
                         label={bin.status}
@@ -407,7 +330,7 @@ const BinsNearMe = () => {
                       </span>
                     </Typography>
                     <Typography variant="body2" sx={{ mb: 1 }}>
-                      <strong>Fill Level:</strong> {bin.currentFillLevel}%
+                      <strong>Fill Level:</strong> {Math.floor(bin.currentFillLevel)}%
                     </Typography>
                     <Box sx={{ height: 6, bgcolor: '#e0e0e0', borderRadius: 3, mb: 2, overflow: 'hidden' }}>
                       <Box
@@ -432,11 +355,11 @@ const BinsNearMe = () => {
                     
                     {bin.distance !== undefined && (
                       <Typography variant="body2" sx={{ mb: 2, color: 'primary.main', fontWeight: 'bold' }}>
-                        <strong>Distance:</strong> {bin.distance.toFixed(2)} km
+                        <strong>Straight-line distance:</strong> {bin.distance.toFixed(2)} km
                       </Typography>
                     )}
 
-                    {bin.currentFillLevel > 85 && (
+                    {bin.currentFillLevel >= 85 && (
                       <Alert severity="warning" sx={{ mb: 2 }}>
                         This bin needs collection soon!
                       </Alert>
@@ -457,7 +380,7 @@ const BinsNearMe = () => {
             ))
           ) : (
             <Grid item xs={12}>
-              <Alert severity="info">No bins found in the selected area. Try increasing the search radius.</Alert>
+              {resolvedLocation && <Alert severity="info">No bins match these filters. Try another waste type or clear “Accepting waste only”, then search again.</Alert>}
             </Grid>
           )}
         </Grid>
@@ -466,24 +389,21 @@ const BinsNearMe = () => {
       {/* Path Dialog */}
       <Dialog
         open={Boolean(selectedBinPath)}
-        onClose={() => setSelectedBinPath(null)}
+        onClose={closePath}
         maxWidth="md"
         fullWidth
       >
         <DialogTitle sx={{ fontWeight: 'bold' }}>
-          Route to Bin {selectedBinPath?.binId?.slice(0, 8)}
+          Route to Bin {selectedBinPath?.binId}
         </DialogTitle>
         <DialogContent dividers>
-          {routingLoading && (
-            <Box sx={{ display: 'flex', justifyContent: 'center', py: 4 }}>
-              <CircularProgress />
-            </Box>
-          )}
-          {routingError && <Alert severity="error">{routingError}</Alert>}
-          {!routingLoading && routeGeometry && selectedBinPath && resolvedLocation && (
+          {routingLoading && <Typography role="status">Finding road directions…</Typography>}
+          {routingError && <Alert severity="info">{routingError}</Alert>}
+          {selectedBinPath?.distance < 0.01 && <Alert severity="info">This bin is at the search point.</Alert>}
+          {selectedBinPath && resolvedLocation && (
             <Box sx={{ height: 400, width: '100%', borderRadius: 1, overflow: 'hidden' }}>
               <MapContainer
-                center={routeGeometry[Math.floor(routeGeometry.length / 2)] || [resolvedLocation.latitude, resolvedLocation.longitude]}
+                center={[resolvedLocation.latitude, resolvedLocation.longitude]}
                 zoom={12}
                 scrollWheelZoom={true}
                 style={{ height: '100%', width: '100%' }}
@@ -492,19 +412,22 @@ const BinsNearMe = () => {
                   attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
                   url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
                 />
-                <Marker position={[resolvedLocation.latitude, resolvedLocation.longitude]}>
+                <FitBounds points={[[resolvedLocation.latitude, resolvedLocation.longitude], ...(routeGeometry || []), [...selectedBinPath.location.coordinates].reverse()]} />
+                <Marker icon={originIcon} position={[resolvedLocation.latitude, resolvedLocation.longitude]}>
                   <Popup>Your Search Location</Popup>
                 </Marker>
-                <Marker position={[selectedBinPath.location.coordinates[1], selectedBinPath.location.coordinates[0]]}>
+                <Marker icon={binIcon} position={[selectedBinPath.location.coordinates[1], selectedBinPath.location.coordinates[0]]}>
                   <Popup>Waste Bin: {selectedBinPath.wasteType}</Popup>
                 </Marker>
-                <Polyline positions={routeGeometry} color="#1b5e20" weight={6} opacity={0.8} />
+                {routeGeometry && <Polyline positions={routeGeometry} color="#1b5e20" weight={6} opacity={0.8} />}
               </MapContainer>
             </Box>
           )}
         </DialogContent>
         <DialogActions sx={{ px: 3, py: 2 }}>
-          <Button onClick={() => setSelectedBinPath(null)} color="inherit" variant="outlined">
+          {selectedBinPath && resolvedLocation && <Button component="a" target="_blank" rel="noopener noreferrer"
+            href={'https://www.google.com/maps/dir/?api=1&origin=' + resolvedLocation.latitude + ',' + resolvedLocation.longitude + '&destination=' + [...selectedBinPath.location.coordinates].reverse().join(',')}>Open directions</Button>}
+          <Button onClick={closePath} color="inherit" variant="outlined">
             Close Map
           </Button>
         </DialogActions>

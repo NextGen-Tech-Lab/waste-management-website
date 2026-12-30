@@ -10,7 +10,7 @@
     "seed": "node seed.js",
     "seed:education": "node seedEducation.js",
     "build": "echo 'Build step not required for Node.js'",
-    "test": "echo 'Tests coming soon'"
+    "test": "node --test"
   },
   "keywords": [
     "waste-management",

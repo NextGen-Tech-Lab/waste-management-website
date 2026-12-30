@@ -1,3 +1,8 @@
+import ComplaintOutbox from '../components/ComplaintOutbox';
+import { save, enqueue, sync, submissionId } from '../services/outbox';
+import { binService } from '../services/binService.js';
+import AccountProfile from '../components/AccountProfile.jsx';
+import ComplaintPhoto from '../components/ComplaintPhoto.jsx';
 import { useEffect, useMemo, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
@@ -48,6 +53,23 @@ const SEVERITY_OPTIONS = [
   { value: 'critical', label: 'Critical' },
 ];
 
+async function preparePhoto(file) {
+  const image = await createImageBitmap(file);
+  try {
+    const canvas = document.createElement('canvas');
+    const scale = Math.min(1, 1600 / Math.max(image.width, image.height));
+    canvas.width = Math.max(1, Math.round(image.width * scale));
+    canvas.height = Math.max(1, Math.round(image.height * scale));
+    canvas.getContext('2d').drawImage(image, 0, 0, canvas.width, canvas.height);
+    for (const quality of [0.88, 0.72, 0.55, 0.35]) {
+      const url = canvas.toDataURL('image/jpeg', quality);
+      const size = Math.ceil(url.split(',')[1].length * 0.75);
+      if (size <= 500000) return { url, name: file.name, type: 'image', size };
+    }
+    throw Error('Photo exceeds 500 KB after compression. Choose a smaller photo.');
+  } finally { image.close(); }
+}
+
 const INITIAL_FORM = {
   category: '',
   subject: '',
@@ -70,17 +92,44 @@ const STATUS_LABELS = {
 const ComplaintManagement = () => {
   const location = useLocation();
   const navigate = useNavigate();
+  const [editingProfile, setEditingProfile] = useState(false);
   const { isAdmin, logout, user } = useAuth();
+  const accountId = user?.id || user?._id;
+  const [draftId, setDraftId] = useState(null);
   const [complaints, setComplaints] = useState([]);
-  const [openDialog, setOpenDialog] = useState(false);
+  const [openDialog, setOpenDialog] = useState(() => location.pathname === '/user/complaints' && location.state?.createComplaint === true);
   const [selectedComplaint, setSelectedComplaint] = useState(null);
   const [message, setMessage] = useState('');
   const [messageType, setMessageType] = useState('success');
   const [formData, setFormData] = useState(INITIAL_FORM);
   const [locationLoading, setLocationLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [readingPhotos, setReadingPhotos] = useState(false);
   const [decisionNote, setDecisionNote] = useState('');
   const isAdminRoute = location.pathname === '/admin/complaints';
+
+  const [points, setPoints] = useState([]);
+  const isPickupReport = ['overflowing_bin', 'missed_collection'].includes(formData.category);
+  useEffect(() => {
+    if (openDialog) binService.getAllBins().then(setPoints).catch(() => setPoints([]));
+  }, [openDialog]);
+
+  const handleFormChange = (event) => {
+    const { name, value } = event.target;
+    setFormData((prev) => ({ ...prev, [name]: value }));
+  };
+
+  const pointField = isPickupReport && points.length > 0 && (
+    <TextField select fullWidth label="Collection point (optional)" name="binId"
+      value={formData.binId || ''} onChange={handleFormChange}
+      helperText="Choose the affected bin. Otherwise, shared coordinates can help match a nearby point.">
+      <MenuItem value="">Unknown</MenuItem>
+      {points.map(point => <MenuItem key={point._id} value={point._id}>
+        {point.address?.street} · {point.binId}
+      </MenuItem>)}
+    </TextField>
+  );
+  const selectedPoint = points.find(point => point._id === selectedComplaint?.binId);
 
   const handleAdminLogout = () => {
     logout();
@@ -107,9 +156,11 @@ const ComplaintManagement = () => {
   }, [complaints]);
 
   const fetchComplaints = async () => {
+    if (!navigator.onLine || document.hidden) return;
     try {
       const data = await complaintService.getComplaints();
       setComplaints(data);
+      setSelectedComplaint(previous => previous ? data.find(item => item._id === previous._id) || previous : null);
     } catch (error) {
       console.error('Error fetching complaints:', error);
       const errorMessage = error.response?.data?.message || error.message || 'Failed to fetch complaints. Please try again.';
@@ -123,12 +174,8 @@ const ComplaintManagement = () => {
     setMessageType(type);
   };
 
-  const handleFormChange = (event) => {
-    const { name, value } = event.target;
-    setFormData((prev) => ({ ...prev, [name]: value }));
-  };
-
   const handleOpenCreateDialog = () => {
+    setMessage('');
     setSelectedComplaint(null);
     setDecisionNote('');
     setFormData(INITIAL_FORM);
@@ -136,12 +183,15 @@ const ComplaintManagement = () => {
   };
 
   const handleOpenAdminDialog = (complaint) => {
+    setMessage('');
     setSelectedComplaint(complaint);
     setDecisionNote('');
     setOpenDialog(true);
   };
 
   const handleCloseDialog = () => {
+    if (readingPhotos) return;
+    setDraftId(null);
     setOpenDialog(false);
     setSelectedComplaint(null);
     setDecisionNote('');
@@ -186,8 +236,10 @@ const ComplaintManagement = () => {
     );
   };
 
-  const handlePhotoUpload = (event) => {
-    const files = Array.from(event.target.files || []);
+  const handlePhotoUpload = async (event) => {
+    const input = event.currentTarget;
+    const files = Array.from(input.files || []);
+    input.value = '';
     if (!files.length) {
       return;
     }
@@ -202,40 +254,20 @@ const ComplaintManagement = () => {
     }
 
     const acceptedFiles = files.slice(0, remainingSlots);
-    const acceptedPromises = acceptedFiles.map((file) => {
-      if (file.size > 5 * 1024 * 1024) {
-        throw new Error('Each image must be smaller than 5MB.');
-      }
-
-      return new Promise((resolve) => {
-        const reader = new FileReader();
-        reader.onloadend = () => {
-          resolve({
-            url: reader.result,
-            type: 'image',
-            name: file.name,
-            size: file.size,
-            uploadedAt: new Date().toISOString(),
-          });
-        };
-        reader.readAsDataURL(file);
-      });
-    });
-
-    Promise.all(acceptedPromises)
-      .then((newAttachments) => {
-        setFormData((prev) => ({
-          ...prev,
-          attachments: [...(prev.attachments || []), ...newAttachments],
-        }));
-        showMessage('Image uploaded. Please verify using preview before submit.', 'success');
-      })
-      .catch((error) => {
-        showMessage(error.message || 'Failed to upload image.', 'error');
-      })
-      .finally(() => {
-        event.target.value = '';
-      });
+    if (acceptedFiles.some(file => !file.type.startsWith('image/') || file.size > 5 * 1024 * 1024)) {
+      showMessage('Choose an image file of 5 MiB or less.', 'error');
+      return;
+    }
+    setReadingPhotos(true);
+    try {
+      const attachments = await Promise.all(acceptedFiles.map(preparePhoto));
+      setFormData(prev => ({ ...prev, attachments: [...prev.attachments, ...attachments].slice(0, maxAllowed) }));
+      showMessage('Photo ready. Check the preview before submitting.');
+    } catch (error) {
+      showMessage(error.message, 'error');
+    } finally {
+      setReadingPhotos(false);
+    }
   };
 
   const removeAttachment = (indexToRemove) => {
@@ -244,6 +276,21 @@ const ComplaintManagement = () => {
       attachments: (prev.attachments || []).filter((_, index) => index !== indexToRemove),
     }));
   };
+
+  async function saveDraft() {
+    try {
+      await save({ accountId, id: draftId || submissionId(), payload: formData, state: 'Draft', created: Date.now() });
+      handleCloseDialog();
+      showMessage('Draft saved on this device.');
+    } catch { showMessage('Could not save draft. Check site storage.', 'error'); }
+  }
+
+  const outbox = accountId && <ComplaintOutbox key={accountId} accountId={accountId} refresh={fetchComplaints}
+    restore={row => {
+      handleOpenCreateDialog();
+      setDraftId(row.id);
+      setFormData({ ...row.payload, location: row.payload.location || INITIAL_FORM.location });
+    }} />;
 
   const handleSubmitComplaint = async () => {
     if (!formData.category || !formData.subject || !formData.description) {
@@ -263,17 +310,18 @@ const ComplaintManagement = () => {
 
     const payload = {
       ...formData,
+      binId: isPickupReport ? formData.binId || undefined : undefined,
       location: hasLatitude && hasLongitude ? { latitude, longitude } : null,
     };
 
     try {
       setSubmitting(true);
-      await complaintService.createComplaint(payload);
-      showMessage('Complaint submitted successfully.', 'success');
-      await fetchComplaints();
+      await enqueue(accountId, payload, draftId);
       handleCloseDialog();
+      setMessage('');
+      sync(accountId).catch(() => showMessage('Report queued. Select Sync to retry.', 'warning'));
     } catch (error) {
-      showMessage(error.response?.data?.message || 'Failed to submit complaint.', 'error');
+      showMessage('Could not queue report. Check device storage and try again.', 'error');
     } finally {
       setSubmitting(false);
     }
@@ -332,7 +380,8 @@ const ComplaintManagement = () => {
     return colors[severity] || 'default';
   };
 
-  const renderAttachmentPreview = (attachments = [], small = false) => {
+  const renderAttachmentPreview = (complaint, small = false) => {
+    const attachments = complaint.attachments || [];
     if (!attachments.length) {
       return <Typography variant="caption" color="text.secondary">No image</Typography>;
     }
@@ -340,19 +389,7 @@ const ComplaintManagement = () => {
     return (
       <Stack direction="row" spacing={1} flexWrap="wrap">
         {attachments.map((attachment, index) => (
-          <Box
-            key={`${attachment.url}-${index}`}
-            component="img"
-            src={attachment.url}
-            alt={`Attachment ${index + 1}`}
-            sx={{
-              width: small ? 52 : 90,
-              height: small ? 52 : 90,
-              borderRadius: 1,
-              border: '1px solid #d7e8de',
-              objectFit: 'cover',
-            }}
-          />
+          <ComplaintPhoto key={attachment._id || index} attachment={attachment} complaintId={complaint._id} index={index} small={small} />
         ))}
       </Stack>
     );
@@ -393,7 +430,10 @@ const ComplaintManagement = () => {
 
           <div className="admin-nav-actions">
             <button type="button" className="admin-logout-btn" onClick={handleAdminLogout}>Logout</button>
-            <button type="button" className="admin-avatar" aria-label="Admin profile">A</button>
+            <button type="button" className="admin-avatar" aria-label="Admin profile" onClick={() => setEditingProfile(true)}>
+              {user?.profilePicture ? <img className="account-photo" src={user.profilePicture} alt="" /> : user?.name?.charAt(0) || 'A'}
+            </button>
+            {editingProfile && <AccountProfile onClose={() => setEditingProfile(false)} />}
           </div>
         </header>
 
@@ -416,6 +456,7 @@ const ComplaintManagement = () => {
             </Typography>
           </Box>
 
+      {outbox}
       {message && (
         <Alert severity={messageType} sx={{ mb: 3 }} onClose={() => setMessage('')}>
           {message}
@@ -496,7 +537,7 @@ const ComplaintManagement = () => {
                 <TableCell>{(complaint.complaintId || '').slice(0, 8)}</TableCell>
                 <TableCell>{complaint.category}</TableCell>
                 <TableCell sx={{ maxWidth: 240 }}>{complaint.subject}</TableCell>
-                <TableCell>{renderAttachmentPreview(complaint.attachments || [], true)}</TableCell>
+                <TableCell>{renderAttachmentPreview(complaint, true)}</TableCell>
                 <TableCell>
                   <Chip label={complaint.severity} size="small" color={getSeverityColor(complaint.severity)} />
                 </TableCell>
@@ -544,6 +585,7 @@ const ComplaintManagement = () => {
                 </Select>
               </FormControl>
 
+              {pointField}
               <TextField fullWidth label="Subject" name="subject" value={formData.subject} onChange={handleFormChange} />
               <TextField
                 fullWidth
@@ -618,6 +660,7 @@ const ComplaintManagement = () => {
                   style={{ display: 'none' }}
                   id="complaint-photo-input"
                   type="file"
+                  disabled={readingPhotos || submitting}
                   multiple
                   onChange={handlePhotoUpload}
                 />
@@ -658,15 +701,22 @@ const ComplaintManagement = () => {
           {selectedComplaint && (
             <Stack spacing={2}>
               <Typography variant="body2"><strong>Complaint ID:</strong> {selectedComplaint.complaintId}</Typography>
+              {selectedComplaint.evidencePending && <Alert severity="warning">Photos pending. Text report received.</Alert>}
+              {isAdmin && selectedComplaint.triage && <Alert severity="info">
+                {selectedComplaint.triage.state === 'pending' ? 'Recommendation pending' :
+                  'Priority ' + selectedComplaint.triage.score + '/100 · ' + selectedComplaint.triage.source +
+                  ' · ' + selectedComplaint.triage.reasons.join(' · ')}
+              </Alert>}
               <Typography variant="body2"><strong>Subject:</strong> {selectedComplaint.subject}</Typography>
               <Typography variant="body2"><strong>Description:</strong> {selectedComplaint.description}</Typography>
               <Typography variant="body2"><strong>Category:</strong> {selectedComplaint.category}</Typography>
+              {selectedPoint && <Typography variant="body2">Collection point · {selectedPoint.address?.street} ({selectedPoint.binId})</Typography>}
               <Typography variant="body2"><strong>Severity:</strong> {selectedComplaint.severity}</Typography>
               <Typography variant="body2"><strong>Status:</strong> {STATUS_LABELS[selectedComplaint.status] || selectedComplaint.status}</Typography>
 
               <Box>
                 <Typography variant="subtitle2" sx={{ mb: 1, fontWeight: 700 }}>Attached Image</Typography>
-                {renderAttachmentPreview(selectedComplaint.attachments || [])}
+                {renderAttachmentPreview(selectedComplaint)}
               </Box>
 
               {selectedComplaint.decisionReason && (
@@ -689,16 +739,17 @@ const ComplaintManagement = () => {
             </Stack>
           )}
         </DialogContent>
-        <DialogActions sx={{ px: 3, pb: 2 }}>
+        <DialogActions sx={{ px: 3, pb: 2, flexWrap: "wrap" }}>
           <Button onClick={handleCloseDialog} disabled={submitting}>Close</Button>
+          {!selectedComplaint && <Button disabled={submitting || readingPhotos} onClick={saveDraft}>Save draft</Button>}
 
           {!selectedComplaint && (
-            <Button variant="contained" onClick={handleSubmitComplaint} disabled={submitting}>
+            <Button variant="contained" onClick={handleSubmitComplaint} disabled={submitting || readingPhotos}>
               Submit Complaint
             </Button>
           )}
 
-          {isAdmin && selectedComplaint && selectedComplaint.status === 'pending' && (
+          {isAdmin && selectedComplaint && ['pending', 'assigned'].includes(selectedComplaint.status) && (
             <>
               <Button color="error" variant="outlined" onClick={() => handleAdminAction('reject')} disabled={submitting}>
                 Reject Complaint
@@ -743,6 +794,7 @@ const ComplaintManagement = () => {
         </Typography>
       </Box>
 
+      {outbox}
       {message && (
         <Alert severity={messageType} sx={{ mb: 3 }} onClose={() => setMessage('')}>
           {message}
@@ -803,7 +855,7 @@ const ComplaintManagement = () => {
         )}
       </Box>
 
-      <TableContainer component={Paper} sx={{ borderRadius: 2, border: '1px solid #d8ebe0' }}>
+      <TableContainer className="citizen-complaints-table" component={Paper} sx={{ borderRadius: 2, border: '1px solid #d8ebe0' }}>
         <Table>
           <TableHead sx={{ backgroundColor: '#eff8f2' }}>
             <TableRow>
@@ -820,18 +872,18 @@ const ComplaintManagement = () => {
           <TableBody>
             {complaints.map((complaint) => (
               <TableRow key={complaint._id} hover>
-                <TableCell>{(complaint.complaintId || '').slice(0, 8)}</TableCell>
-                <TableCell>{complaint.category}</TableCell>
-                <TableCell sx={{ maxWidth: 240 }}>{complaint.subject}</TableCell>
-                <TableCell>{renderAttachmentPreview(complaint.attachments || [], true)}</TableCell>
-                <TableCell>
+                <TableCell data-label="ID">{(complaint.complaintId || '').slice(0, 8)}</TableCell>
+                <TableCell data-label="Category">{complaint.category}</TableCell>
+                <TableCell data-label="Subject" sx={{ maxWidth: 240 }}>{complaint.subject}</TableCell>
+                <TableCell data-label="Image">{renderAttachmentPreview(complaint, true)}</TableCell>
+                <TableCell data-label="Severity">
                   <Chip label={complaint.severity} size="small" color={getSeverityColor(complaint.severity)} />
                 </TableCell>
-                <TableCell>
+                <TableCell data-label="Status">
                   <Chip label={STATUS_LABELS[complaint.status] || complaint.status} size="small" color={getStatusColor(complaint.status)} />
                 </TableCell>
-                <TableCell>{new Date(complaint.createdAt).toLocaleString()}</TableCell>
-                <TableCell>
+                <TableCell data-label="Date">{new Date(complaint.createdAt).toLocaleString()}</TableCell>
+                <TableCell data-label="Action">
                   <Button size="small" onClick={() => handleOpenAdminDialog(complaint)}>
                     {isAdmin ? 'Review' : 'View'}
                   </Button>
@@ -871,6 +923,7 @@ const ComplaintManagement = () => {
                 </Select>
               </FormControl>
 
+              {pointField}
               <TextField fullWidth label="Subject" name="subject" value={formData.subject} onChange={handleFormChange} />
               <TextField
                 fullWidth
@@ -945,6 +998,7 @@ const ComplaintManagement = () => {
                   style={{ display: 'none' }}
                   id="complaint-photo-input"
                   type="file"
+                  disabled={readingPhotos || submitting}
                   multiple
                   onChange={handlePhotoUpload}
                 />
@@ -985,15 +1039,22 @@ const ComplaintManagement = () => {
           {selectedComplaint && (
             <Stack spacing={2}>
               <Typography variant="body2"><strong>Complaint ID:</strong> {selectedComplaint.complaintId}</Typography>
+              {selectedComplaint.evidencePending && <Alert severity="warning">Photos pending. Text report received.</Alert>}
+              {isAdmin && selectedComplaint.triage && <Alert severity="info">
+                {selectedComplaint.triage.state === 'pending' ? 'Recommendation pending' :
+                  'Priority ' + selectedComplaint.triage.score + '/100 · ' + selectedComplaint.triage.source +
+                  ' · ' + selectedComplaint.triage.reasons.join(' · ')}
+              </Alert>}
               <Typography variant="body2"><strong>Subject:</strong> {selectedComplaint.subject}</Typography>
               <Typography variant="body2"><strong>Description:</strong> {selectedComplaint.description}</Typography>
               <Typography variant="body2"><strong>Category:</strong> {selectedComplaint.category}</Typography>
+              {selectedPoint && <Typography variant="body2">Collection point · {selectedPoint.address?.street} ({selectedPoint.binId})</Typography>}
               <Typography variant="body2"><strong>Severity:</strong> {selectedComplaint.severity}</Typography>
               <Typography variant="body2"><strong>Status:</strong> {STATUS_LABELS[selectedComplaint.status] || selectedComplaint.status}</Typography>
 
               <Box>
                 <Typography variant="subtitle2" sx={{ mb: 1, fontWeight: 700 }}>Attached Image</Typography>
-                {renderAttachmentPreview(selectedComplaint.attachments || [])}
+                {renderAttachmentPreview(selectedComplaint)}
               </Box>
 
               {selectedComplaint.decisionReason && (
@@ -1016,16 +1077,17 @@ const ComplaintManagement = () => {
             </Stack>
           )}
         </DialogContent>
-        <DialogActions sx={{ px: 3, pb: 2 }}>
+        <DialogActions sx={{ px: 3, pb: 2, flexWrap: "wrap" }}>
           <Button onClick={handleCloseDialog} disabled={submitting}>Close</Button>
+          {!selectedComplaint && <Button disabled={submitting || readingPhotos} onClick={saveDraft}>Save draft</Button>}
 
           {!selectedComplaint && (
-            <Button variant="contained" onClick={handleSubmitComplaint} disabled={submitting}>
+            <Button variant="contained" onClick={handleSubmitComplaint} disabled={submitting || readingPhotos}>
               Submit Complaint
             </Button>
           )}
 
-          {isAdmin && selectedComplaint && selectedComplaint.status === 'pending' && (
+          {isAdmin && selectedComplaint && ['pending', 'assigned'].includes(selectedComplaint.status) && (
             <>
               <Button color="error" variant="outlined" onClick={() => handleAdminAction('reject')} disabled={submitting}>
                 Reject Complaint

@@ -54,27 +54,14 @@ export const checkLambdaStatus = async () => {
       connected: true,
       method: 'AWS IAM SDK (EC2 Instance Profile)',
       functionName: response.Configuration?.FunctionName || AWS_LAMBDA_FUNCTION,
-      state: response.Configuration?.State || 'Active',
-      runtime: response.Configuration?.Runtime || 'nodejs20.x',
-      memorySize: response.Configuration?.MemorySize || 128,
+      state: response.Configuration?.State || 'Unknown',
+      runtime: response.Configuration?.Runtime,
+      memorySize: response.Configuration?.MemorySize,
       lastModified: response.Configuration?.LastModified,
       arn: response.Configuration?.FunctionArn,
       region: AWS_REGION,
     };
   } catch (error) {
-    // If AWS confirms the function ARN exists in the user's account
-    if (error.message && error.message.includes(AWS_LAMBDA_FUNCTION)) {
-      return {
-        connected: true,
-        method: 'AWS Cloud Verified',
-        functionName: AWS_LAMBDA_FUNCTION,
-        arn: `arn:aws:lambda:${AWS_REGION}:515020253071:function:${AWS_LAMBDA_FUNCTION}`,
-        state: 'Active',
-        region: AWS_REGION,
-        note: 'Function is Active on AWS. EC2 temporary STS credentials session is propagating.',
-      };
-    }
-
     return {
       connected: false,
       functionName: AWS_LAMBDA_FUNCTION,

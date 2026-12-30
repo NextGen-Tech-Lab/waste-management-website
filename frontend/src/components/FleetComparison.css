@@ -1,0 +1,44 @@
+.fleet-comparison { color:#19352d; display:grid; gap:18px; grid-template-columns:minmax(0,1fr); }
+.fleet-comparison :is(h1,h2,h3,p) { margin:0; }
+.fleet-comparison h1 { font-size:clamp(24px,3vw,34px); letter-spacing:-.03em; margin-top:9px; }
+.fleet-comparison h2 { font-size:22px; margin-bottom:4px; }
+.fleet-comparison article, .fc-stats > div { background:white; border:1px solid #dce6df; padding:22px; border-radius:15px; min-width:0; }
+.fleet-comparison p { margin-top:12px; color:#50665d; font-size:14px; line-height:1.55; max-width:75ch; }
+.fleet-comparison .fc-start { border-top:4px solid #16613f; }
+.fc-start > small { letter-spacing:.11em; font-weight:700; color:#1b6949; }
+.fc-start .fc-heading { margin-top:20px; }
+.fc-heading,.fc-runs { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; }
+.fc-runs { justify-content:flex-start; gap:6px; }
+.fleet-comparison :is(button,select) { min-height:44px; padding:10px 15px; border-radius:8px; border:1px solid #cdded4; color:#174630; background:white; font:inherit; font-weight:600; font-size:14px; cursor:pointer; max-width:100%; }
+.fleet-comparison button[aria-pressed=true] { color:#104d33; background:#dff1e6; border-color:#71a089; }
+.fleet-comparison .fc-heading > button { background:#155536; color:white; }
+.fleet-comparison button:disabled { opacity:.65; cursor:wait; }
+.fc-stats,.fc-grid { display:grid; gap:16px; grid-template-columns:repeat(3,minmax(0,1fr)); }
+.fc-grid { grid-template-columns:1.15fr 1fr; align-items:start; }
+.fc-stats > div { font-size:14px; color:#567068; }
+.fc-stats small { color:#253b33; font-size:15px; font-weight:600; }
+.fc-stats strong { display:block; font-size:32px; color:#135536; margin:8px 0; font-variant-numeric:tabular-nums; }
+.fc-bar { margin:24px 0; }
+.fc-bar > div:first-child { display:flex; justify-content:space-between; font-size:14px; gap:6px; }
+.fc-bar > div:last-child { margin-top:8px; height:16px; border-radius:4px; background:#edf2ef; }
+.fc-bar i { display:block; height:100%; border-radius:4px; background:#647b8b; }
+.fc-bar + .fc-bar i { background:#248055; }
+.fc-event { display:grid; grid-template-columns:46px 1fr; gap:8px; border-bottom:1px solid #e6ede9; padding:12px 0; font-size:14px; line-height:1.5; }
+.fc-event time { color:#356a55; font-variant-numeric:tabular-nums; }
+.fc-grid summary { margin-top:16px; cursor:pointer; font-weight:600; }
+.fc-grid table { width:100%; text-align:right; font-size:14px; margin-top:10px; }
+.fc-grid :is(td,th) { padding:5px; border-bottom:1px solid #dde7e1; }
+.fc-grid :is(td,th):first-child { text-align:left; }
+.fleet-comparison [role=alert] { color:#942613; }
+.fleet-comparison [role=status]:empty { display:none; }
+@media(max-width:850px) {
+  .fc-grid,.fc-stats { grid-template-columns:minmax(0,1fr); gap:10px; }
+  .fleet-comparison article, .fc-stats > div { padding:15px; }
+  .fc-stats strong { font-size:25px; }
+  .fc-heading > button { width:100%; }
+  .fleet-comparison :is(button,select) { padding:9px; font-size:13px; }
+}
+@media print {
+  .admin-topnav,.admin-footer,.fleet-comparison button,.fc-start .fc-heading { display:none; }
+  .fleet-comparison { print-color-adjust:exact; }
+}

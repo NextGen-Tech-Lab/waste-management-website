@@ -1,5 +1,9 @@
 import express from 'express';
 import {
+  compareFleet,
+  testScorer,
+  overrideDispatch,
+  getCollectionImpact,
   createRoute,
   getRoutes,
   getRouteById,
@@ -16,9 +20,13 @@ import { apiLimiter, createLimiter, liveTrackingLimiter } from '../middleware/ra
 
 const router = express.Router();
 
+router.get('/impact', apiLimiter, getCollectionImpact);
 router.get('/', authenticate, apiLimiter, getRoutes);
 router.get('/logistics-map', authenticate, apiLimiter, getLogisticsMapData);
 router.get('/logistics-live', authenticate, liveTrackingLimiter, getLogisticsLiveData);
+router.post('/comparison', authenticate, authorize('admin'), apiLimiter, compareFleet);
+router.put('/logistics-live/scorer', authenticate, authorize('admin'), apiLimiter, testScorer);
+router.put('/logistics-live/dispatch', authenticate, authorize('admin'), apiLimiter, overrideDispatch);
 router.put('/logistics-live/toggle', authenticate, authorize('admin'), apiLimiter, updateLogisticsLiveToggle);
 router.get('/analytics', authenticate, authorize('admin'), getRouteAnalytics);
 router.get('/:id', authenticate, apiLimiter, getRouteById);

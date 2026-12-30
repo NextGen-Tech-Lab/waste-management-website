@@ -29,6 +29,14 @@ const educationContentSchema = new mongoose.Schema(
       type: String,
       required: false,
     },
+    localFile: String,
+    dislikes: { type: Number, default: 0 },
+    reactions: { type: Map, of: String, select: false },
+    comments: { type: [{
+      text: { type: String, required: true, maxlength: 1000 },
+      author: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+      createdAt: { type: Date, default: Date.now },
+    }], select: false },
     articleContent: {
       type: String,
       required: false,

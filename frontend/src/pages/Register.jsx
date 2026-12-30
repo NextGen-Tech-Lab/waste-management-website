@@ -1,3 +1,4 @@
+import { ProfileFields, initialProfile } from '../components/AccountProfile.jsx';
 import { useState } from 'react';
 import {
   Box,
@@ -24,19 +25,10 @@ import PersonAddIcon from '@mui/icons-material/PersonAdd';
 const Register = () => {
   const navigate = useNavigate();
   const { register } = useAuth();
-  const [formData, setFormData] = useState({
-    name: '',
-    email: '',
-    password: '',
-    confirmPassword: '',
-    phone: '',
-    address: {
-      street: '',
-      city: '',
-      state: '',
-      zipcode: '',
-    },
-  });
+  const [formData, setFormData] = useState(() => ({
+    ...initialProfile(), email: '', password: '', confirmPassword: '',
+  }));
+  const [photoBusy, setPhotoBusy] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const [submitted, setSubmitted] = useState(false);
@@ -91,6 +83,9 @@ const Register = () => {
         password: formData.password,
         phone: formData.phone.trim(),
         address: formData.address,
+        ward: formData.ward,
+        propertyType: formData.propertyType,
+        profilePicture: formData.profilePicture,
         role: 'user',
       });
       navigate('/user/dashboard');
@@ -146,7 +141,7 @@ const Register = () => {
         <Container maxWidth="md">
           <Grid container spacing={3} alignItems="center" justifyContent="center">
             {/* Right Side - Registration Form */}
-            <Grid item xs={12} md={7}>
+            <Grid item xs={12} md={9}>
               <Card
                 sx={{
                   boxShadow: '0 4px 20px rgba(0,0,0,0.1)',
@@ -174,10 +169,10 @@ const Register = () => {
                       <PersonAddIcon sx={{ fontSize: 30, color: 'white' }} />
                     </Box>
                     <Typography variant="h5" sx={{ fontWeight: '700', mb: 0.5, color: '#1b5e20' }}>
-                      Create Account
+                      Create your citizen profile
                     </Typography>
                     <Typography variant="body2" sx={{ color: '#666' }}>
-                      Join the national waste management initiative
+                      Add your contact details and choose how you sign in.
                     </Typography>
                   </Box>
 
@@ -189,37 +184,10 @@ const Register = () => {
                   )}
 
                   {/* Registration Form */}
-                  <form onSubmit={handleSubmit}>
+                  <form className="account-form" onSubmit={handleSubmit}>
+                    <ProfileFields form={formData} setForm={setFormData} onPhotoBusy={setPhotoBusy} />
+                    <fieldset><legend>Sign-in details</legend>
                     <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                      {/* Name Field */}
-                      <Box>
-                        <Typography variant="body2" sx={{ mb: 1, fontWeight: '600', color: '#333' }}>
-                          Full Name *
-                        </Typography>
-                        <TextField
-                          fullWidth
-                          name="name"
-                          placeholder="Enter your full name"
-                          value={formData.name}
-                          onChange={handleChange}
-                          required
-                          disabled={loading}
-                          sx={{
-                            '& .MuiOutlinedInput-root': {
-                              borderRadius: 1,
-                              backgroundColor: '#fafafa',
-                              '&:hover fieldset': {
-                                borderColor: '#1b5e20',
-                              },
-                              '&.Mui-focused fieldset': {
-                                borderColor: '#1b5e20',
-                                borderWidth: 2,
-                              },
-                            },
-                          }}
-                        />
-                      </Box>
-
                       {/* Email Field */}
                       <Box>
                         <Typography variant="body2" sx={{ mb: 1, fontWeight: '600', color: '#333' }}>
@@ -233,146 +201,6 @@ const Register = () => {
                           value={formData.email}
                           onChange={handleChange}
                           required
-                          disabled={loading}
-                          sx={{
-                            '& .MuiOutlinedInput-root': {
-                              borderRadius: 1,
-                              backgroundColor: '#fafafa',
-                              '&:hover fieldset': {
-                                borderColor: '#1b5e20',
-                              },
-                              '&.Mui-focused fieldset': {
-                                borderColor: '#1b5e20',
-                                borderWidth: 2,
-                              },
-                            },
-                          }}
-                        />
-                      </Box>
-
-                      {/* Phone Field */}
-                      <Box>
-                        <Typography variant="body2" sx={{ mb: 1, fontWeight: '600', color: '#333' }}>
-                          Phone Number *
-                        </Typography>
-                        <TextField
-                          fullWidth
-                          name="phone"
-                          placeholder="Your phone number"
-                          value={formData.phone}
-                          onChange={handleChange}
-                          required
-                          disabled={loading}
-                          sx={{
-                            '& .MuiOutlinedInput-root': {
-                              borderRadius: 1,
-                              backgroundColor: '#fafafa',
-                              '&:hover fieldset': {
-                                borderColor: '#1b5e20',
-                              },
-                              '&.Mui-focused fieldset': {
-                                borderColor: '#1b5e20',
-                                borderWidth: 2,
-                              },
-                            },
-                          }}
-                        />
-                      </Box>
-
-                      {/* Address Fields */}
-                      <Box>
-                        <Typography variant="body2" sx={{ mb: 1, fontWeight: '600', color: '#333' }}>
-                          Street Address
-                        </Typography>
-                        <TextField
-                          fullWidth
-                          name="address.street"
-                          placeholder="Street address"
-                          value={formData.address.street}
-                          onChange={handleChange}
-                          disabled={loading}
-                          sx={{
-                            '& .MuiOutlinedInput-root': {
-                              borderRadius: 1,
-                              backgroundColor: '#fafafa',
-                              '&:hover fieldset': {
-                                borderColor: '#1b5e20',
-                              },
-                              '&.Mui-focused fieldset': {
-                                borderColor: '#1b5e20',
-                                borderWidth: 2,
-                              },
-                            },
-                          }}
-                        />
-                      </Box>
-
-                      {/* City, State, Zip Row */}
-                      <Grid container spacing={1.5}>
-                        <Grid item xs={12} sm={6}>
-                          <Typography variant="body2" sx={{ mb: 1, fontWeight: '600', color: '#333' }}>
-                            City
-                          </Typography>
-                          <TextField
-                            fullWidth
-                            name="address.city"
-                            placeholder="City"
-                            value={formData.address.city}
-                            onChange={handleChange}
-                            disabled={loading}
-                            sx={{
-                              '& .MuiOutlinedInput-root': {
-                                borderRadius: 1,
-                                backgroundColor: '#fafafa',
-                                '&:hover fieldset': {
-                                  borderColor: '#1b5e20',
-                                },
-                                '&.Mui-focused fieldset': {
-                                  borderColor: '#1b5e20',
-                                  borderWidth: 2,
-                                },
-                              },
-                            }}
-                          />
-                        </Grid>
-                        <Grid item xs={12} sm={6}>
-                          <Typography variant="body2" sx={{ mb: 1, fontWeight: '600', color: '#333' }}>
-                            State
-                          </Typography>
-                          <TextField
-                            fullWidth
-                            name="address.state"
-                            placeholder="State"
-                            value={formData.address.state}
-                            onChange={handleChange}
-                            disabled={loading}
-                            sx={{
-                              '& .MuiOutlinedInput-root': {
-                                borderRadius: 1,
-                                backgroundColor: '#fafafa',
-                                '&:hover fieldset': {
-                                  borderColor: '#1b5e20',
-                                },
-                                '&.Mui-focused fieldset': {
-                                  borderColor: '#1b5e20',
-                                  borderWidth: 2,
-                                },
-                              },
-                            }}
-                          />
-                        </Grid>
-                      </Grid>
-
-                      <Box>
-                        <Typography variant="body2" sx={{ mb: 1, fontWeight: '600', color: '#333' }}>
-                          Zip Code
-                        </Typography>
-                        <TextField
-                          fullWidth
-                          name="address.zipcode"
-                          placeholder="Zip code"
-                          value={formData.address.zipcode}
-                          onChange={handleChange}
                           disabled={loading}
                           sx={{
                             '& .MuiOutlinedInput-root': {
@@ -519,7 +347,7 @@ const Register = () => {
                         fullWidth
                         type="submit"
                         variant="contained"
-                        disabled={loading}
+                        disabled={loading || photoBusy}
                         sx={{
                           mt: 2,
                           py: 1.3,
@@ -570,6 +398,7 @@ const Register = () => {
                         </MuiLink>
                       </Typography>
                     </Box>
+                    </fieldset>
                   </form>
                 </CardContent>
               </Card>

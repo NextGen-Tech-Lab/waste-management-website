@@ -1,3 +1,5 @@
+import VideoDiscussion from '../components/VideoDiscussion.jsx';
+import LocalVideo from '../components/LocalVideo.jsx';
 import { useState, useEffect, useRef } from 'react';
 import {
   Box,
@@ -15,69 +17,9 @@ import {
 } from '@mui/material';
 import CloseIcon from '@mui/icons-material/Close';
 import PlayArrowIcon from '@mui/icons-material/PlayArrow';
-import FavoriteBorderIcon from '@mui/icons-material/FavoriteBorder';
-import FavoriteIcon from '@mui/icons-material/Favorite';
 import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import ChevronLeftIcon from '@mui/icons-material/ChevronLeft';
 import educationService from '../services/educationService.js';
-
-const FALLBACK_CATEGORY_VIDEOS = {
-  waste_segregation: [
-    {
-      _id: 'fallback-waste-segregation-1',
-      category: 'waste_segregation',
-      title: 'Waste Segregation - Practical Guide for Dry and Wet Waste',
-      description: 'A practical guide to separate wet, dry, and hazardous waste correctly at home.',
-      videoURL: 'https://www.youtube.com/watch?v=aXvIjF9DTW0',
-      thumbnail: 'https://img.youtube.com/vi/aXvIjF9DTW0/hqdefault.jpg',
-      views: 0,
-    },
-  ],
-  recycling: [
-    {
-      _id: 'fallback-recycling-1',
-      category: 'recycling',
-      title: 'Entire Recycling Process Explained',
-      description: 'Understand how recyclables are collected, sorted, and transformed into new products.',
-      videoURL: 'https://www.youtube.com/watch?v=sIBW59swvO0',
-      thumbnail: 'https://img.youtube.com/vi/sIBW59swvO0/hqdefault.jpg',
-      views: 0,
-    },
-  ],
-  composting: [
-    {
-      _id: 'fallback-composting-1',
-      category: 'composting',
-      title: 'Beginner\'s Guide to Composting: Turn Scraps into Soil',
-      description: 'Learn how to turn kitchen scraps and garden waste into nutrient-rich compost.',
-      videoURL: 'https://www.youtube.com/watch?v=6oDLTRfOrV4',
-      thumbnail: 'https://img.youtube.com/vi/6oDLTRfOrV4/hqdefault.jpg',
-      views: 0,
-    },
-  ],
-  environmental_impact: [
-    {
-      _id: 'fallback-environment-impact-1',
-      category: 'environmental_impact',
-      title: 'Effective Waste Management Strategies for a Greener Future',
-      description: 'See how better waste management reduces pollution and supports a circular economy.',
-      videoURL: 'https://www.youtube.com/watch?v=xB8MssHBFkE',
-      thumbnail: 'https://img.youtube.com/vi/xB8MssHBFkE/hqdefault.jpg',
-      views: 0,
-    },
-  ],
-  general_tips: [
-    {
-      _id: 'fallback-general-tips-1',
-      category: 'general_tips',
-      title: 'Waste Management Tips for Beginners',
-      description: 'Simple daily actions that help reduce waste and improve household waste habits.',
-      videoURL: 'https://www.youtube.com/watch?v=ZtIl1o7ZoVg',
-      thumbnail: 'https://img.youtube.com/vi/ZtIl1o7ZoVg/hqdefault.jpg',
-      views: 0,
-    },
-  ],
-};
 
 const getYouTubeVideoId = (rawUrl = '') => {
   if (!rawUrl) {
@@ -140,7 +82,7 @@ const EducationCenter = () => {
   const [loading, setLoading] = useState(true);
   const [selectedCategory, setSelectedCategory] = useState(null);
   const [currentVideoIndex, setCurrentVideoIndex] = useState(0);
-  const [likedVideos, setLikedVideos] = useState(new Set());
+  const [error, setError] = useState('');
   const scrollRef = useRef(null);
 
   const categories = [
@@ -165,19 +107,14 @@ const EducationCenter = () => {
         : [];
       setAllVideos(content.map(normalizeVideo));
     } catch (error) {
-      console.error('Failed to fetch content:', error);
+      setError('Unable to load the video library. Refresh to try again.');
     } finally {
       setLoading(false);
     }
   };
 
   const getCategoryVideos = (categoryId) => {
-    const apiVideos = allVideos.filter((video) => video.category === categoryId);
-    if (apiVideos.length > 0) {
-      return apiVideos;
-    }
-
-    return (FALLBACK_CATEGORY_VIDEOS[categoryId] || []).map(normalizeVideo);
+    return allVideos.filter(video => video.category === categoryId);
   };
 
   const currentVideos = selectedCategory ? getCategoryVideos(selectedCategory) : [];
@@ -186,11 +123,13 @@ const EducationCenter = () => {
   const handleCategorySelect = (categoryId) => {
     setSelectedCategory(categoryId);
     setCurrentVideoIndex(0);
-    setLikedVideos(new Set());
+    openVideo(getCategoryVideos(categoryId)[0]);
   };
 
   const handleVideoClick = (index) => {
+    if (index === currentVideoIndex) return;
     setCurrentVideoIndex(index);
+    openVideo(currentVideos[index]);
     if (scrollRef.current) {
       scrollRef.current.scrollTo({ left: 0, behavior: 'smooth' });
     }
@@ -198,25 +137,28 @@ const EducationCenter = () => {
 
   const handleNextVideo = () => {
     if (currentVideoIndex < currentVideos.length - 1) {
-      setCurrentVideoIndex(currentVideoIndex + 1);
+      handleVideoClick(currentVideoIndex + 1);
     }
   };
 
   const handlePrevVideo = () => {
     if (currentVideoIndex > 0) {
-      setCurrentVideoIndex(currentVideoIndex - 1);
+      handleVideoClick(currentVideoIndex - 1);
     }
   };
 
-  const handleLike = (videoId) => {
-    const newLiked = new Set(likedVideos);
-    if (newLiked.has(videoId)) {
-      newLiked.delete(videoId);
-    } else {
-      newLiked.add(videoId);
-    }
-    setLikedVideos(newLiked);
-  };
+  function patchVideo(id, patch) {
+    setAllVideos(videos => videos.map(video => video._id === id ? { ...video, ...patch } : video));
+  }
+  async function openVideo(video) {
+    if (!video) return;
+    try {
+      const detail = await educationService.getContentById(video._id);
+      patchVideo(video._id, { views: detail.views, likes: detail.likes, dislikes: detail.dislikes,
+        myReaction: detail.myReaction, detailLoaded: true });
+      setError('');
+    } catch { setError('Could not load video activity. Reopen this video to try again.'); }
+  }
 
   const handleScroll = (direction) => {
     if (scrollRef.current) {
@@ -240,6 +182,7 @@ const EducationCenter = () => {
 
   return (
     <Container maxWidth="lg" sx={{ py: 4 }}>
+      {error && <Typography role="alert" color="error">{error}</Typography>}
       {!selectedCategory ? (
         <>
           {/* Category Selection View */}
@@ -251,7 +194,7 @@ const EducationCenter = () => {
             {categories.map((category) => (
               <Grid item xs={12} sm={6} md={4} key={category.id}>
                 <Card
-                  onClick={() => handleCategorySelect(category.id)}
+                  onClick={() => getCategoryVideos(category.id).length && handleCategorySelect(category.id)}
                   sx={{
                     cursor: 'pointer',
                     transition: 'all 0.3s ease',
@@ -273,7 +216,7 @@ const EducationCenter = () => {
                     <Typography variant="body2" sx={{ color: '#666', mb: 2 }}>
                       {getCategoryVideos(category.id).length} Videos
                     </Typography>
-                    <Button variant="contained" sx={{ backgroundColor: category.color }}>
+                    <Button disabled={!getCategoryVideos(category.id).length} variant="contained" sx={{ backgroundColor: category.color }}>
                       Start Learning
                     </Button>
                   </CardContent>
@@ -286,7 +229,7 @@ const EducationCenter = () => {
         <>
           {/* Learning Session View */}
           <Box sx={{ mb: 4, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 2 }}>
+            <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 2 }}>
               <Button
                 variant="outlined"
                 onClick={() => {
@@ -324,7 +267,7 @@ const EducationCenter = () => {
                   border: '1px solid rgba(0, 0, 0, 0.08)',
                 }}
               >
-                <Box
+                {currentVideo.localFile ? <LocalVideo key={currentVideo._id} video={currentVideo} /> : <Box
                   component="iframe"
                   src={currentVideo.embedURL || currentVideo.videoURL}
                   title={currentVideo.title || 'Education video'}
@@ -339,12 +282,12 @@ const EducationCenter = () => {
                   allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
                   allowFullScreen
                   referrerPolicy="strict-origin-when-cross-origin"
-                />
+                />}
               </Paper>
 
               {/* Video Info */}
-              <Paper sx={{ p: 4, mb: 4, backgroundColor: '#ffffff', boxShadow: '0 4px 16px rgba(0, 0, 0, 0.08)' }}>
-                <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'start', mb: 3 }}>
+              <Paper sx={{ p: { xs: 2, sm: 4 }, mb: 4, backgroundColor: '#ffffff', boxShadow: '0 4px 16px rgba(0, 0, 0, 0.08)' }}>
+                <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, justifyContent: 'space-between', alignItems: 'start', mb: 3 }}>
                   <Box sx={{ flex: 1 }}>
                     <Typography variant="h5" sx={{ fontWeight: 700, mb: 2, color: '#1a1a1a' }}>
                       {currentVideo.title}
@@ -353,31 +296,18 @@ const EducationCenter = () => {
                       {currentVideo.description}
                     </Typography>
                   </Box>
-                  <Tooltip title={likedVideos.has(currentVideo._id) ? 'Unlike' : 'Like'}>
-                    <IconButton
-                      onClick={() => handleLike(currentVideo._id)}
-                      sx={{
-                        color: likedVideos.has(currentVideo._id) ? '#d32f2f' : '#999',
-                        fontSize: 28,
-                        ml: 2,
-                        transition: 'all 0.3s ease',
-                        '&:hover': { color: '#d32f2f', transform: 'scale(1.1)' },
-                      }}
-                    >
-                      {likedVideos.has(currentVideo._id) ? <FavoriteIcon /> : <FavoriteBorderIcon />}
-                    </IconButton>
-                  </Tooltip>
                 </Box>
 
-                <Box sx={{ display: 'flex', gap: 4, mb: 3, fontSize: '0.9rem', color: '#666' }}>
+                <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 2, mb: 3, fontSize: '0.9rem', color: '#666' }}>
                   <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
                     <span>👁️</span>
                     <span>{(currentVideo.views || 0).toLocaleString()} views</span>
                   </Box>
                 </Box>
 
-                <Box sx={{ display: 'flex', gap: 2, pt: 2 }}>
-                  <Button
+                <VideoDiscussion key={currentVideo._id} video={currentVideo} onReaction={patchVideo} />
+                <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 2, pt: 2 }}>
+                  {!currentVideo.localFile && <Button
                     variant="text"
                     component="a"
                     href={currentVideo.watchURL || currentVideo.videoURL}
@@ -389,7 +319,7 @@ const EducationCenter = () => {
                     }}
                   >
                     Watch on YouTube
-                  </Button>
+                  </Button>}
                   <Button
                     variant="outlined"
                     disabled={currentVideoIndex === 0}
@@ -430,10 +360,11 @@ const EducationCenter = () => {
                 {/* Left Arrow */}
                 {currentVideoIndex > 0 && (
                   <IconButton
+                    aria-label="Scroll videos left"
                     onClick={() => handleScroll('left')}
                     sx={{
                       position: 'absolute',
-                      left: -50,
+                      left: { xs: 0, lg: -50 },
                       top: '50%',
                       transform: 'translateY(-50%)',
                       zIndex: 10,
@@ -476,7 +407,7 @@ const EducationCenter = () => {
                       key={video._id}
                       onClick={() => handleVideoClick(index)}
                       sx={{
-                        minWidth: 280,
+                        minWidth: { xs: 'min(240px, 80%)', sm: 280 },
                         cursor: 'pointer',
                         transition: 'all 0.3s ease 0.1s',
                         border: index === currentVideoIndex ? `3px solid ${selectedCategoryData?.color}` : '1px solid #e0e0e0',
@@ -547,10 +478,11 @@ const EducationCenter = () => {
                 {/* Right Arrow */}
                 {currentVideoIndex < currentVideos.length - 3 && (
                   <IconButton
+                    aria-label="Scroll videos right"
                     onClick={() => handleScroll('right')}
                     sx={{
                       position: 'absolute',
-                      right: -50,
+                      right: { xs: 0, lg: -50 },
                       top: '50%',
                       transform: 'translateY(-50%)',
                       zIndex: 10,

@@ -955,6 +955,8 @@
 	}
 
 	.admin-nav-links {
+		flex-wrap: wrap;
+		gap: 4px 14px;
 		order: 3;
 		width: 100%;
 		justify-content: space-between;
@@ -1234,3 +1236,7 @@
 	box-shadow: 0 0 0 3px rgba(0, 69, 13, 0.25);
 }
 
+
+@media (max-width: 900px) {
+  .admin-nav-link { min-height: 44px; }
+}

@@ -152,7 +152,7 @@ const BuyBins = () => {
           >
             Quality bins for effective waste segregation and management
           </Typography>
-          <Box sx={{ display: 'flex', justifyContent: 'center', gap: 2, mb: 4 }}>
+          <Box sx={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: { xs: 1, sm: 2 }, mb: 4 }}>
             <Chip
               label="🟢 Wet Waste"
               sx={{ backgroundColor: '#8BC34A', color: 'white', fontWeight: 600 }}

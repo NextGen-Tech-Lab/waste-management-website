@@ -18,6 +18,8 @@ services:
     build:
       context: ..
       dockerfile: deployment/Dockerfile.backend
+    volumes:
+      - education_videos:/app/uploads/education
     container_name: waste_management_backend
     ports:
       - '5000:5000'
@@ -51,6 +53,7 @@ services:
 
 volumes:
   mongo_data:
+  education_videos:
 
 networks:
   waste-network:

@@ -1,3 +1,6 @@
+import { watchFleet } from '../services/routeService';
+import CollectionPoint, { collectionFor } from '../components/CollectionPoint.jsx';
+import RoadTruckMarker from '../components/RoadTruckMarker.jsx';
 import { useEffect, useMemo, useState } from 'react';
 import { MapContainer, Marker, Polyline, Popup, TileLayer, Tooltip } from 'react-leaflet';
 import L from 'leaflet';
@@ -7,90 +10,6 @@ import routeService from '../services/routeService.js';
 import './VehicleTracking.css';
 
 const DEFAULT_CENTER = [13.0827, 80.2707];
-
-const hashToIndex = (value, size) => {
-  if (!value || size <= 0) {
-    return 0;
-  }
-
-  let hash = 0;
-  for (let i = 0; i < value.length; i += 1) {
-    hash = (hash * 31 + value.charCodeAt(i)) >>> 0;
-  }
-
-  return hash % size;
-};
-
-const getDistanceKm = (lat1, lon1, lat2, lon2) => {
-  const toRad = (value) => (value * Math.PI) / 180;
-  const earthRadiusKm = 6371;
-  const dLat = toRad(lat2 - lat1);
-  const dLon = toRad(lon2 - lon1);
-
-  const a =
-    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) *
-      Math.sin(dLon / 2) * Math.sin(dLon / 2);
-  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-
-  return earthRadiusKm * c;
-};
-
-const buildSegments = (path) => {
-  const segments = [];
-  let totalDistanceKm = 0;
-
-  for (let index = 0; index < path.length - 1; index += 1) {
-    const start = path[index];
-    const end = path[index + 1];
-    const distanceKm = getDistanceKm(start[0], start[1], end[0], end[1]);
-    const cumulativeStartKm = totalDistanceKm;
-    totalDistanceKm += distanceKm;
-
-    segments.push({
-      start,
-      end,
-      distanceKm,
-      cumulativeStartKm,
-      cumulativeEndKm: totalDistanceKm,
-    });
-  }
-
-  return { segments, totalDistanceKm };
-};
-
-const projectProgressKm = (point, routeGeometry) => {
-  if (!routeGeometry?.segments?.length || !point) {
-    return 0;
-  }
-
-  const [pointLat, pointLng] = point;
-  let best = { distance: Number.POSITIVE_INFINITY, progressKm: 0 };
-
-  routeGeometry.segments.forEach((segment) => {
-    const [startLat, startLng] = segment.start;
-    const [endLat, endLng] = segment.end;
-
-    const vx = endLng - startLng;
-    const vy = endLat - startLat;
-    const wx = pointLng - startLng;
-    const wy = pointLat - startLat;
-
-    const lengthSq = vx * vx + vy * vy;
-    const t = lengthSq === 0 ? 0 : Math.max(0, Math.min(1, (wx * vx + wy * vy) / lengthSq));
-
-    const projectedLng = startLng + t * vx;
-    const projectedLat = startLat + t * vy;
-    const distance = getDistanceKm(pointLat, pointLng, projectedLat, projectedLng);
-    const progressKm = segment.cumulativeStartKm + segment.distanceKm * t;
-
-    if (distance < best.distance) {
-      best = { distance, progressKm };
-    }
-  });
-
-  return best.progressKm;
-};
 
 const createTruckIcon = (label) =>
   L.divIcon({
@@ -155,51 +74,13 @@ const VehicleTracking = () => {
       }
     };
 
-    fetchLive();
-    const intervalId = setInterval(fetchLive, 1000);
-
-    return () => {
-      isCancelled = true;
-      clearInterval(intervalId);
-    };
+    const stop = watchFleet(fetchLive);
+    return () => { isCancelled = true; stop(); };
   }, [user]);
 
-  const assignedRoute = useMemo(() => {
-    const routes = liveSnapshot?.routes || [];
-    if (!routes.length) {
-      return null;
-    }
-
-    const key = String(user?._id || user?.id || user?.email || 'citizen');
-    const index = hashToIndex(key, routes.length);
-    return routes[index] || routes[0];
-  }, [liveSnapshot?.routes, user]);
-
-  const assignedTruck = useMemo(() => {
-    if (!assignedRoute) {
-      return null;
-    }
-
-    return (liveSnapshot?.trucks || []).find((truck) => truck.routeId === assignedRoute.routeId) || null;
-  }, [liveSnapshot?.trucks, assignedRoute]);
-
-  const routeBins = useMemo(() => {
-    if (!assignedRoute?.binIds?.length) {
-      return [];
-    }
-
-    return (liveSnapshot?.bins || []).filter((bin) => assignedRoute.binIds.includes(bin.binId));
-  }, [liveSnapshot?.bins, assignedRoute]);
-
-  const assignedBin = useMemo(() => {
-    if (!routeBins.length) {
-      return null;
-    }
-
-    const key = String(user?._id || user?.id || user?.email || 'citizen-bin');
-    const index = hashToIndex(key, routeBins.length);
-    return routeBins[index] || routeBins[0];
-  }, [routeBins, user]);
+  const selection = collectionFor(liveSnapshot, user);
+  const { assignedRoute, assignedTruck, assignedBin, eta } = selection;
+  const routeBins = selection.points.filter(bin => assignedRoute?.binIds.includes(bin.binId));
 
   const routeLine = useMemo(() => {
     if (!assignedRoute?.path?.length) {
@@ -208,46 +89,6 @@ const VehicleTracking = () => {
 
     return assignedRoute.path.map((point) => [point.latitude, point.longitude]);
   }, [assignedRoute]);
-
-  const routeGeometry = useMemo(() => buildSegments(routeLine), [routeLine]);
-
-  const eta = useMemo(() => {
-    if (!assignedTruck?.currentLocation || !assignedBin?.location || routeGeometry.totalDistanceKm <= 0) {
-      return null;
-    }
-
-    const truckPoint = [assignedTruck.currentLocation.latitude, assignedTruck.currentLocation.longitude];
-    const binPoint = [assignedBin.location.latitude, assignedBin.location.longitude];
-
-    const truckProgressKm = projectProgressKm(truckPoint, routeGeometry);
-    const binProgressKm = projectProgressKm(binPoint, routeGeometry);
-
-    let forwardDistanceKm = binProgressKm - truckProgressKm;
-    if (forwardDistanceKm < 0) {
-      forwardDistanceKm += routeGeometry.totalDistanceKm;
-    }
-
-    const speedKmh = Math.max(1, Number(assignedTruck.speedKmh) || 1);
-    const minutes = Math.max(1, Math.ceil((forwardDistanceKm / speedKmh) * 60));
-
-    return {
-      minutes,
-      forwardDistanceKm,
-      speedKmh,
-    };
-  }, [assignedTruck, assignedBin, routeGeometry]);
-
-  const mapCenter = useMemo(() => {
-    if (assignedTruck?.currentLocation) {
-      return [assignedTruck.currentLocation.latitude, assignedTruck.currentLocation.longitude];
-    }
-
-    if (assignedRoute?.path?.length) {
-      return [assignedRoute.path[0].latitude, assignedRoute.path[0].longitude];
-    }
-
-    return DEFAULT_CENTER;
-  }, [assignedTruck, assignedRoute]);
 
   if (!user) {
     return (
@@ -261,9 +102,9 @@ const VehicleTracking = () => {
     <main className="tracking-page">
       <section className="tracking-hero">
         <p className="tracking-hero-label">Citizen Route Tracking</p>
-        <h1>My Collection Route Live View</h1>
+        <h1>Collection route simulation</h1>
         <p>
-          This page shows only your assigned collection route with truck movement, mapped bins, and estimated arrival time.
+          The map shows a route preview until a truck is assigned. Pickup estimates follow the road route.
         </p>
       </section>
 
@@ -274,11 +115,12 @@ const VehicleTracking = () => {
       ) : (
         <section className="tracking-grid">
           <article className="tracking-card tracking-map-card">
+            <CollectionPoint selection={selection} />
             <h2>{assignedRoute ? `${assignedRoute.routeName} (${assignedRoute.routeId})` : 'Assigned Route'}</h2>
             <p className="tracking-subtitle">Material Recovery Facility, route path, all assigned bins, and live truck telemetry.</p>
 
             <div className="tracking-map-wrap">
-              <MapContainer center={mapCenter} zoom={13} style={{ height: '100%', width: '100%' }}>
+              <MapContainer key={assignedRoute?.routeId} bounds={routeLine.length ? routeLine : undefined} boundsOptions={{ padding: [34, 34] }} center={routeLine.length ? undefined : DEFAULT_CENTER} zoom={routeLine.length ? undefined : 13} style={{ height: '100%', width: '100%' }}>
                 <TileLayer
                   attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
                   url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
@@ -321,8 +163,8 @@ const VehicleTracking = () => {
                 ))}
 
                 {assignedTruck?.currentLocation && (
-                  <Marker
-                    position={[assignedTruck.currentLocation.latitude, assignedTruck.currentLocation.longitude]}
+                  <RoadTruckMarker
+                    truck={assignedTruck} route={assignedRoute} updatedAt={liveSnapshot.updatedAt}
                     icon={createTruckIcon(assignedTruck.registrationNumber)}
                   >
                     <Tooltip direction="right" offset={[10, -6]} permanent>
@@ -334,7 +176,7 @@ const VehicleTracking = () => {
                       <strong>Mobile:</strong> {assignedTruck.driverContact || 'Not available'}<br />
                       <strong>Speed:</strong> {assignedTruck.speedKmh} km/h
                     </Popup>
-                  </Marker>
+                  </RoadTruckMarker>
                 )}
               </MapContainer>
             </div>
@@ -344,11 +186,11 @@ const VehicleTracking = () => {
             <h2>Route Details</h2>
             <div className="tracking-meta-row"><span>Driver</span><b>{assignedTruck?.driverName || 'Not available'}</b></div>
             <div className="tracking-meta-row"><span>Mobile</span><b>{assignedTruck?.driverContact || 'Not available'}</b></div>
-            <div className="tracking-meta-row"><span>Vehicle</span><b>{assignedTruck?.registrationNumber || 'Not assigned'}</b></div>
+            <div className="tracking-meta-row"><span>Route vehicle</span><b>{assignedTruck?.registrationNumber || 'Not assigned'}</b></div>
             <div className="tracking-meta-row"><span>My Bin</span><b>{assignedBin?.binId || 'Not mapped'}</b></div>
-            <div className="tracking-meta-row"><span>Truck Speed</span><b>{assignedTruck?.speedKmh || 0} km/h</b></div>
-            <div className="tracking-meta-row"><span>ETA (route direction)</span><b>{eta ? `${eta.minutes} min` : 'Calculating...'}</b></div>
-            <div className="tracking-meta-row"><span>Distance Ahead on Route</span><b>{eta ? `${eta.forwardDistanceKm.toFixed(2)} km` : 'N/A'}</b></div>
+            <div className="tracking-meta-row"><span>Truck Speed</span><b>{assignedTruck && !error ? assignedTruck.speedKmh + ' km/h' : 'Unavailable'}</b></div>
+            <div className="tracking-meta-row"><span>Pickup ETA</span><b>{error ? 'Offline' : eta ? `${eta.minutes} min` : assignedTruck?.status === 'paused' ? 'Paused' : 'Unavailable'}</b></div>
+            <div className="tracking-meta-row"><span>Distance Ahead on Route</span><b>{eta && !error ? `${eta.forwardDistanceKm.toFixed(2)} km` : 'N/A'}</b></div>
             <p className="tracking-note">
               ETA uses forward route distance on the closed loop, so if the truck moves away from your bin first,
               it includes the remaining loop distance before returning.

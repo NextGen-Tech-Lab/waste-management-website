@@ -1,7 +1,11 @@
+import { SyncComplaints } from './components/ComplaintOutbox';
+import AccountProfile from './components/AccountProfile.jsx';
 import { useEffect, useState } from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate, useLocation, useNavigate } from 'react-router-dom';
-import { Box, AppBar, Toolbar, Typography, Button, Container, Menu, MenuItem } from '@mui/material';
+import { Box, AppBar, Toolbar, Typography, Button, Container, Menu, MenuItem, useMediaQuery } from '@mui/material';
 import LocalShippingIcon from '@mui/icons-material/LocalShipping';
+import MenuIcon from '@mui/icons-material/Menu';
+import './mobile.css';
 import ErrorIcon from '@mui/icons-material/Error';
 import SchoolIcon from '@mui/icons-material/School';
 import ShoppingCartIcon from '@mui/icons-material/ShoppingCart';
@@ -37,7 +41,8 @@ import WasteSegmentationAssistant from './pages/WasteSegmentationAssistant.jsx';
 
 // Protected Route Component
 const ProtectedRoute = ({ children, requiredRole = null }) => {
-  const { isAuthenticated, user } = useAuth();
+  const { isAuthenticated, user, loading } = useAuth();
+  if (loading) return <Box role="status" sx={{ p: 3 }}>Loading account…</Box>;
   
   // Check both context state and localStorage for token
   const hasToken = isAuthenticated || !!localStorage.getItem('token');
@@ -73,6 +78,9 @@ const NavBar = () => {
   const { isAuthenticated, user, logout, isAdmin } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
+  const compact = useMediaQuery('(max-width: 1099px)');
+  const [mobileAnchor, setMobileAnchor] = useState(null);
+  const [editingProfile, setEditingProfile] = useState(false);
   const [profileMenuPosition, setProfileMenuPosition] = useState(null);
   const [featuresAnchorEl, setFeaturesAnchorEl] = useState(null);
 
@@ -110,7 +118,8 @@ const NavBar = () => {
     // Prevent stale menu anchors when route/layout updates.
     handleMenuClose();
     handleFeaturesMenuClose();
-  }, [location.pathname]);
+    setMobileAnchor(null);
+  }, [location.pathname, compact]);
 
   // Hide navbar on public auth screens.
   if (location.pathname === '/login' || location.pathname === '/register') {
@@ -156,7 +165,21 @@ const NavBar = () => {
           🌍 EcoManage
         </Typography>
 
-        {isAuthenticated && (
+        {compact ? <>
+          <Button color="inherit" startIcon={<MenuIcon />} onClick={event => setMobileAnchor(event.currentTarget)}
+            aria-haspopup="menu" aria-expanded={Boolean(mobileAnchor)} aria-controls={mobileAnchor ? 'citizen-menu' : undefined}
+            sx={{ minHeight: 44 }}>Menu</Button>
+          <Menu id="citizen-menu" anchorEl={mobileAnchor} open={Boolean(mobileAnchor)} onClose={() => setMobileAnchor(null)}>
+            {[
+              ['Dashboard', isAdmin ? '/admin/dashboard' : '/user/dashboard'], ['Locate bins', '/user/bins'],
+              ['Track vehicle', '/user/tracking'], ['Complaints', '/user/complaints'], ['Waste education', '/education'],
+              ['Schemes', '/schemes'], ['Impact', '/impact'], ['Resources', '/resources'], ['Buy bins', '/buy-bins'],
+            ].map(([label, path]) => <MenuItem key={path} selected={location.pathname === path}
+              onClick={() => { setMobileAnchor(null); navigate(path); }}>{label}</MenuItem>)}
+            <MenuItem onClick={() => { setMobileAnchor(null); setEditingProfile(true); }}>Profile</MenuItem>
+            <MenuItem onClick={handleLogout}>Log out</MenuItem>
+          </Menu>
+        </> : (
           <>
             {isAdmin && (
               <Button sx={{ color: '#ffffff', fontWeight: 700, '&:hover': { background: 'rgba(255, 255, 255, 0.15)' } }} onClick={() => navigate('/admin/dashboard')}>
@@ -275,6 +298,7 @@ const NavBar = () => {
               sx={{ color: '#ffffff', fontWeight: 700, ml: 2, '&:hover': { background: 'rgba(255, 255, 255, 0.15)' } }}
               onClick={handleMenuOpen}
             >
+              {user?.profilePicture && <img src={user.profilePicture} alt="" width="28" height="28" style={{ borderRadius: '50%', marginRight: 8 }} />}
               {user?.name} ▼
             </Button>
             <Menu
@@ -285,15 +309,17 @@ const NavBar = () => {
               anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
               transformOrigin={{ vertical: 'top', horizontal: 'right' }}
             >
-              <MenuItem onClick={() => navigate(isAdmin ? '/admin/dashboard' : '/user/dashboard')}>
+              <MenuItem onClick={() => { handleMenuClose(); setEditingProfile(true); }}>
                 Profile
               </MenuItem>
               <MenuItem onClick={handleLogout}>
                 Logout
               </MenuItem>
             </Menu>
+
           </>
         )}
+        {editingProfile && <AccountProfile onClose={() => setEditingProfile(false)} />}
       </Toolbar>
     </AppBar>
   );
@@ -449,6 +475,7 @@ function App() {
   return (
     <Router>
       <AuthProvider>
+        <SyncComplaints />
         <AppContent />
       </AuthProvider>
     </Router>

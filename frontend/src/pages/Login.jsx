@@ -151,12 +151,14 @@ const Login = () => {
 
           {activeForm === 'citizen' ? (
             <form className="single-form" onSubmit={handleCitizenLogin}>
+              <h2>Citizen sign-in</h2>
               <div className="form-group">
                 <label htmlFor="citizenEmail">Email Address</label>
                 <input
                   id="citizenEmail"
                   name="email"
                   type="email"
+                  autoComplete="username"
                   value={citizenData.email}
                   onChange={handleCitizenChange}
                   placeholder="arjun.krishnan@ecocity.in"
@@ -169,6 +171,7 @@ const Login = () => {
                   id="citizenPass"
                   name="password"
                   type="password"
+                  autoComplete="current-password"
                   value={citizenData.password}
                   onChange={handleCitizenChange}
                   placeholder="123456"
@@ -206,12 +209,14 @@ const Login = () => {
             </form>
           ) : (
             <form className="single-form" onSubmit={handleAdminLogin}>
+              <h2>Administrator sign-in</h2>
               <div className="form-group">
                 <label htmlFor="adminEmail">Official Email</label>
                 <input
                   id="adminEmail"
                   name="email"
                   type="email"
+                  autoComplete="username"
                   value={adminData.email}
                   onChange={handleAdminChange}
                   placeholder="meera.iyer@ecocity.in"
@@ -219,11 +224,12 @@ const Login = () => {
                 />
               </div>
               <div className="form-group">
-                <label htmlFor="adminPass">Security Code</label>
+                <label htmlFor="adminPass">Password</label>
                 <input
                   id="adminPass"
                   name="password"
                   type="password"
+                  autoComplete="current-password"
                   value={adminData.password}
                   onChange={handleAdminChange}
                   placeholder="••••"

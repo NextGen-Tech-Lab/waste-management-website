@@ -27,10 +27,15 @@ export const educationService = {
     return response.data;
   },
 
-  likeContent: async (id) => {
-    const response = await apiClient.put(`/education/${id}/like`);
+  likeContent: async (id, reaction) => {
+    const response = await apiClient.put(`/education/${id}/like`, { reaction });
     return response.data;
   },
+
+  upload: async form => (await apiClient.post('/education/uploads', form, { headers: { 'Content-Type': 'multipart/form-data' } })).data,
+  media: async (id, signal) => (await apiClient.get(`/education/${id}/media`, { signal, responseType: 'blob' })).data,
+  comments: async id => (await apiClient.get(`/education/${id}/comments`)).data,
+  comment: async (id, text) => (await apiClient.post(`/education/${id}/comments`, { text })).data,
 
   getContentAnalytics: async () => {
     const response = await apiClient.get('/education/analytics');

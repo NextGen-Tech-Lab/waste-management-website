@@ -1,3 +1,4 @@
+import { removeVideoFile } from '../services/educationMedia.js';
 import EducationContent from '../models/EducationContent.js';
 import { v4 as uuidv4 } from 'uuid';
 
@@ -42,7 +43,7 @@ export const getContent = async (req, res) => {
 
     if (category) query.category = category;
     if (contentType) query.contentType = contentType;
-    if (published !== undefined) query.published = published === 'true';
+    if (req.user.role === 'admin' && published !== undefined) query.published = published === 'true';
 
     const content = await EducationContent.find(query)
       .populate('uploadedBy', 'name email')
@@ -56,15 +57,16 @@ export const getContent = async (req, res) => {
 
 export const getContentById = async (req, res) => {
   try {
-    const content = await EducationContent.findById(req.params.id).populate('uploadedBy', 'name email');
+    const content = await EducationContent.findOneAndUpdate(visibleContent(req),
+      { $inc: { views: 1 } }, { new: true })
+      .select('+reactions').populate('uploadedBy', 'name email').lean();
 
     if (!content) {
       return res.status(404).json({ message: 'Content not found' });
     }
 
-    // Increment views
-    content.views = (content.views || 0) + 1;
-    await content.save();
+    content.myReaction = content.reactions?.[req.user.userId] || null;
+    delete content.reactions;
 
     res.status(200).json(content);
   } catch (error) {
@@ -110,28 +112,52 @@ export const deleteContent = async (req, res) => {
     if (!content) {
       return res.status(404).json({ message: 'Content not found' });
     }
+    await removeVideoFile(content.localFile);
     res.status(200).json({ message: 'Content deleted' });
   } catch (error) {
     res.status(500).json({ message: 'Failed to delete content', error: error.message });
   }
 };
 
-export const likeContent = async (req, res) => {
+function visibleContent(req) {
+  return req.user.role === 'admin' ? { _id: req.params.id } : { _id: req.params.id, published: true };
+}
+
+export const likeContent = async (req, res, next) => {
   try {
-    const content = await EducationContent.findByIdAndUpdate(
-      req.params.id,
-      { $inc: { likes: 1 }, updatedAt: new Date() },
-      { new: true }
-    );
+    const vote = req.body?.reaction === undefined ? 'like' : req.body.reaction;
+    if (![null, 'like', 'dislike'].includes(vote)) return res.status(400).json({ message: 'Invalid reaction' });
+    const field = 'reactions.' + req.user.userId;
+    const count = (name, kind) => ({ $add: [
+      { $ifNull: ['$' + name, 0] }, vote === kind ? 1 : 0, { $cond: [{ $eq: ['$' + field, kind] }, -1, 0] },
+    ] });
+    const content = await EducationContent.findOneAndUpdate(visibleContent(req), [{ $set: {
+      likes: count('likes', 'like'), dislikes: count('dislikes', 'dislike'), [field]: vote || '$$REMOVE',
+    } }], { new: true }).select('likes dislikes');
+    if (!content) return res.sendStatus(404);
+    res.json({ likes: content.likes, dislikes: content.dislikes, myReaction: vote });
+  } catch (error) { next(error); }
+};
 
-    if (!content) {
-      return res.status(404).json({ message: 'Content not found' });
-    }
+export const listComments = async (req, res, next) => {
+  try {
+    const doc = await EducationContent.findOne(visibleContent(req)).select('+comments')
+      .populate('comments.author', 'name').lean();
+    if (!doc) return res.sendStatus(404);
+    res.json(doc.comments || []);
+  } catch (error) { next(error); }
+};
 
-    res.status(200).json({ message: 'Content liked', likes: content.likes });
-  } catch (error) {
-    res.status(500).json({ message: 'Failed to like content', error: error.message });
-  }
+export const addComment = async (req, res, next) => {
+  try {
+    const text = typeof req.body.text === 'string' ? req.body.text.trim() : '';
+    if (!text || text.length > 1000) return res.status(400).json({ message: 'Enter a comment of 1–1000 characters.' });
+    const doc = await EducationContent.findOneAndUpdate(visibleContent(req), {
+      $push: { comments: { text, author: req.user.userId, createdAt: new Date() } },
+    }, { new: true, runValidators: true }).select('+comments').populate('comments.author', 'name');
+    if (!doc) return res.sendStatus(404);
+    res.status(201).json(doc.comments.at(-1));
+  } catch (error) { next(error); }
 };
 
 export const getContentAnalytics = async (req, res) => {

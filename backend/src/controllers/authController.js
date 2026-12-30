@@ -1,10 +1,37 @@
+import Bin from '../models/Bin.js';
 import User from '../models/User.js';
 import { generateToken } from '../../config/jwt.js';
 import { v4 as uuidv4 } from 'uuid';
 
+function profileExtras(body, role) {
+  const extras = {};
+  const fields = role === 'admin' ? ['ward', 'department', 'jobTitle'] : ['ward', 'propertyType'];
+  for (const field of fields) {
+    if (body[field] !== undefined) extras[field] = body[field];
+  }
+  if (body.profilePicture !== undefined) {
+    const photo = body.profilePicture;
+    if (photo !== null && (typeof photo !== 'string' || photo.length > 80000 ||
+        !photo.startsWith('data:image/jpeg;base64,/9j/') || !/^[A-Za-z0-9+/]+=*$/.test(photo.slice(23)))) {
+      const error = new Error('Choose a valid JPEG profile photo.');
+      error.name = 'ValidationError';
+      throw error;
+    }
+    extras.profilePicture = photo;
+  }
+  return extras;
+}
+
+function sessionProfile(user) {
+  const profile = user.toObject();
+  delete profile.password;
+  delete profile.__v;
+  return { ...profile, id: user._id };
+}
+
 export const register = async (req, res) => {
   try {
-    const { name, email, password, phone, address, role } = req.body;
+    const { name, email, password, phone, address } = req.body;
 
     // Validation
     if (!name || !email || !password || !phone) {
@@ -47,7 +74,8 @@ export const register = async (req, res) => {
       password,
       phone: String(phone).trim(),
       address: normalizedAddress,
-      role: role || 'user',
+      role: 'user',
+      ...profileExtras(req.body, 'user'),
     });
 
     await user.save();
@@ -61,18 +89,10 @@ export const register = async (req, res) => {
     res.status(201).json({
       message: 'User registered successfully',
       token,
-      user: {
-        id: user._id,
-        _id: user._id,
-        userId: user.userId,
-        name: user.name,
-        email: user.email,
-        phone: user.phone,
-        address: user.address,
-        role: user.role,
-      },
+      user: sessionProfile(user),
     });
   } catch (error) {
+    if (error.name === 'ValidationError') return res.status(400).json({ message: error.message });
     res.status(500).json({ message: 'Registration failed', error: error.message });
   }
 };
@@ -169,16 +189,7 @@ export const login = async (req, res) => {
     res.status(200).json({
       message: 'Login successful',
       token,
-      user: {
-        id: user._id,
-        _id: user._id,
-        userId: user.userId,
-        name: user.name,
-        email: user.email,
-        phone: user.phone,
-        address: user.address,
-        role: user.role,
-      },
+      user: sessionProfile(user),
     });
   } catch (error) {
     res.status(500).json({ message: 'Login failed', error: error.message });
@@ -201,36 +212,29 @@ export const getProfile = async (req, res) => {
 export const updateProfile = async (req, res) => {
   try {
     const { name, phone, address } = req.body;
-    const normalizedAddress =
-      typeof address === 'string'
-        ? {
-            street: address.trim(),
-          }
-        : {
-            street: address?.street?.trim() || '',
-            city: address?.city?.trim() || '',
-            state: address?.state?.trim() || '',
-            zipcode: address?.zipcode?.trim() || '',
-            country: address?.country?.trim() || '',
-          };
-
-    const user = await User.findByIdAndUpdate(
-      req.user.userId,
-      {
-        name: name?.trim(),
-        phone: phone?.trim(),
-        address: normalizedAddress,
-        updatedAt: new Date(),
-      },
-      { new: true, runValidators: true }
-    );
-
-    if (!user) {
-      return res.status(404).json({ message: 'User not found' });
+    const user = await User.findById(req.user.userId);
+    if (!user) return res.status(404).json({ message: 'User not found' });
+    if (user.role === 'user' && req.body.preferredBinId !== undefined) {
+      const code = req.body.preferredBinId;
+      if (typeof code !== 'string' || !await Bin.exists({ binId: code })) {
+        return res.status(400).json({ message: 'Choose an existing collection point.' });
+      }
+      user.preferredBinId = code;
     }
+    user.set(profileExtras(req.body, user.role));
+    if (name !== undefined) user.name = name;
+    if (phone !== undefined) user.phone = phone;
+    if (address !== undefined) {
+      const values = typeof address === 'string' ? { street: address } : address;
+      for (const field of ['street', 'city', 'state', 'zipcode', 'country']) {
+        if (typeof values?.[field] === 'string') user.set('address.' + field, values[field].trim());
+      }
+    }
+    await user.save();
 
     res.status(200).json({ message: 'Profile updated', user });
   } catch (error) {
+    if (error.name === 'ValidationError') return res.status(400).json({ message: error.message });
     res.status(500).json({ message: 'Update failed', error: error.message });
   }
 };

@@ -1,3 +1,8 @@
+import { watchFleet } from '../services/routeService';
+import CollectionPoint, { collectionFor } from '../components/CollectionPoint.jsx';
+import CitizenContact from '../components/CitizenContact.jsx';
+import AccountProfile from '../components/AccountProfile.jsx';
+import RoadTruckMarker from '../components/RoadTruckMarker.jsx';
 import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../utils/useAuth';
@@ -24,31 +29,6 @@ const formatAddress = (addr) => {
     return parts.join(', ');
   }
   return '';
-};
-
-const hashToIndex = (value, size) => {
-  if (!value || size <= 0) {
-    return 0;
-  }
-
-  let hash = 0;
-  for (let i = 0; i < value.length; i += 1) {
-    hash = (hash * 31 + value.charCodeAt(i)) >>> 0;
-  }
-  return hash % size;
-};
-
-const getDistanceKm = (lat1, lon1, lat2, lon2) => {
-  const toRad = (value) => (value * Math.PI) / 180;
-  const earthRadiusKm = 6371;
-  const dLat = toRad(lat2 - lat1);
-  const dLon = toRad(lon2 - lon1);
-  const a =
-    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) *
-      Math.sin(dLon / 2) * Math.sin(dLon / 2);
-  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-  return earthRadiusKm * c;
 };
 
 const createCitizenTruckIcon = () =>
@@ -99,16 +79,14 @@ const formatTimeAgo = (value) => {
 
 const UserDashboard = () => {
   const navigate = useNavigate();
-  const { user, logout, updateProfile, refreshProfile } = useAuth();
+  const { user, logout } = useAuth();
 
   const [error, setError] = useState(null);
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
-  const [isSubmittingEdit, setIsSubmittingEdit] = useState(false);
-  const [modalError, setModalError] = useState(null);
   const [profile, setProfile] = useState(null);
-  const [editFormData, setEditFormData] = useState({ name: '', phone: '', address: '' });
   const [liveRouteData, setLiveRouteData] = useState(null);
   const [complaints, setComplaints] = useState([]);
+  const [complaintsReady, setComplaintsReady] = useState(false);
 
   useEffect(() => {
     if (!user) {
@@ -118,19 +96,14 @@ const UserDashboard = () => {
     const formattedAddress = formatAddress(user?.address);
 
     const hydratedProfile = {
-      name: user?.name || 'Citizen User',
-      email: user?.email || 'not-available@example.com',
+      name: user?.name || 'Citizen',
+      email: user?.email || 'Unavailable',
       phone: user?.phone || '',
       address: formattedAddress || '',
-      citizenId: user?._id || user?.id ? `#${String(user._id || user.id).slice(0, 8).toUpperCase()}` : '#IND-0000',
+      citizenId: user?.userId || user?._id || user?.id,
     };
 
     setProfile(hydratedProfile);
-    setEditFormData({
-      name: hydratedProfile.name,
-      phone: hydratedProfile.phone,
-      address: hydratedProfile.address,
-    });
   }, [user]);
 
   useEffect(() => {
@@ -151,17 +124,20 @@ const UserDashboard = () => {
 
         if (!isCancelled) {
           setComplaints(complaintList);
+          setComplaintsReady(true);
         }
       } catch {
         if (!isCancelled) {
-          setComplaints([]);
+          setComplaintsReady(false);
         }
       }
     };
 
     fetchComplaints();
+    const refresh = setInterval(fetchComplaints, 30000);
 
     return () => {
+      clearInterval(refresh);
       isCancelled = true;
     };
   }, [user]);
@@ -178,6 +154,7 @@ const UserDashboard = () => {
         const snapshot = await routeService.getLogisticsLiveData('chennai');
         if (!isCancelled) {
           setLiveRouteData(snapshot);
+          setError(null);
         }
       } catch {
         if (!isCancelled) {
@@ -186,13 +163,8 @@ const UserDashboard = () => {
       }
     };
 
-    fetchLiveRoute();
-    const timerId = setInterval(fetchLiveRoute, 3000);
-
-    return () => {
-      isCancelled = true;
-      clearInterval(timerId);
-    };
+    const stop = watchFleet(fetchLiveRoute);
+    return () => { isCancelled = true; stop(); };
   }, [user]);
 
   const firstName = useMemo(() => {
@@ -204,96 +176,17 @@ const UserDashboard = () => {
 
   const stats = useMemo(
     () => ({
-      wasteCollected: '142kg',
       complaintsSubmitted: complaints.length,
       openComplaints: complaints.filter((complaint) => ['pending', 'accepted'].includes(complaint?.status)).length,
       resolvedComplaints: complaints.filter((complaint) => complaint?.status === 'fixed').length,
-      nearestBinDistance: '120m',
     }),
     [complaints]
   );
 
-  const impactProgress = useMemo(() => {
-    const collectedKg = Number.parseFloat(String(stats.wasteCollected).replace(/[^0-9.]/g, '')) || 0;
-    const resolvedBonus = Math.min(stats.resolvedComplaints * 4, 20);
-    return Math.max(15, Math.min(100, Math.round(20 + collectedKg * 0.4 + resolvedBonus)));
-  }, [stats.resolvedComplaints, stats.wasteCollected]);
-
-  const impactLabel = useMemo(() => {
-    if (impactProgress >= 75) {
-      return 'Civic Steward';
-    }
-    if (impactProgress >= 45) {
-      return 'Eco-Warrior';
-    }
-    return 'Novice';
-  }, [impactProgress]);
-
-  const assignedRoute = useMemo(() => {
-    const routes = liveRouteData?.routes || [];
-    if (!routes.length) {
-      return null;
-    }
-
-    const key = String(user?._id || user?.id || user?.email || 'citizen');
-    const routeIndex = hashToIndex(key, routes.length);
-    return routes[routeIndex] || routes[0];
-  }, [liveRouteData?.routes, user]);
-
-  const assignedTruck = useMemo(() => {
-    const trucks = liveRouteData?.trucks || [];
-    if (!assignedRoute) {
-      return null;
-    }
-
-    return trucks.find((truck) => truck.routeId === assignedRoute.routeId) || null;
-  }, [liveRouteData?.trucks, assignedRoute]);
-
-  const assignedBin = useMemo(() => {
-    const bins = liveRouteData?.bins || [];
-    if (!assignedRoute || !assignedRoute.binIds?.length || !bins.length) {
-      return null;
-    }
-
-    const routeBins = bins.filter((bin) => assignedRoute.binIds.includes(bin.binId));
-    if (!routeBins.length) {
-      return null;
-    }
-
-    const key = String(user?._id || user?.id || user?.email || 'citizen-bin');
-    const index = hashToIndex(key, routeBins.length);
-    return routeBins[index] || routeBins[0];
-  }, [liveRouteData?.bins, assignedRoute, user]);
-
-  const routeEta = useMemo(() => {
-    if (!assignedTruck?.currentLocation || !assignedBin?.location) {
-      return null;
-    }
-
-    const distanceKm = getDistanceKm(
-      assignedTruck.currentLocation.latitude,
-      assignedTruck.currentLocation.longitude,
-      assignedBin.location.latitude,
-      assignedBin.location.longitude
-    );
-
-    const speedKmh = Math.max(1, Number(assignedTruck.speedKmh) || 1);
-    const minutes = Math.ceil((distanceKm / speedKmh) * 60);
-    return {
-      distanceKm,
-      minutes: Math.max(1, minutes),
-    };
-  }, [assignedTruck, assignedBin]);
-
-  const routeMapCenter = useMemo(() => {
-    if (assignedTruck?.currentLocation) {
-      return [assignedTruck.currentLocation.latitude, assignedTruck.currentLocation.longitude];
-    }
-    if (assignedRoute?.path?.length) {
-      return [assignedRoute.path[0].latitude, assignedRoute.path[0].longitude];
-    }
-    return [13.0827, 80.2707];
-  }, [assignedTruck, assignedRoute]);
+  const selection = collectionFor(liveRouteData, user);
+  const { assignedRoute, assignedTruck, assignedBin, eta: routeEta } = selection;
+  const [nearest, setNearest] = useState(null);
+  const etaLabel = error ? 'Unavailable' : routeEta ? routeEta.minutes + ' min' : assignedTruck?.status === 'paused' ? 'Paused' : 'Unavailable';
 
   const assignedRouteLine = useMemo(() => {
     if (!assignedRoute?.path?.length) {
@@ -325,61 +218,6 @@ const UserDashboard = () => {
     navigate(path);
   };
 
-  const handleEditProfile = () => {
-    // Always re-populate form from the latest profile before opening modal
-    setEditFormData({
-      name: profile?.name || '',
-      phone: profile?.phone || '',
-      address: profile?.address || '',
-    });
-    setError(null);
-    setModalError(null);
-    setIsEditModalOpen(true);
-  };
-
-  const handleCloseModal = () => {
-    if (!isSubmittingEdit) {
-      setIsEditModalOpen(false);
-    }
-  };
-
-  const handleEditFormChange = (event) => {
-    const { name, value } = event.target;
-    setEditFormData((prev) => ({ ...prev, [name]: value }));
-  };
-
-  const handleSaveProfile = async (event) => {
-    event.preventDefault();
-    setModalError(null);
-
-    if (!editFormData.name.trim() || !editFormData.phone.trim() || !editFormData.address.trim()) {
-      setModalError('Please fill all profile fields before saving.');
-      return;
-    }
-
-    const cleanPhone = editFormData.phone.replace(/[^0-9]/g, '');
-    if (cleanPhone.length < 10) {
-      setModalError('Please enter a valid phone number (at least 10 digits).');
-      return;
-    }
-
-    setIsSubmittingEdit(true);
-
-    try {
-      await updateProfile({
-        name: editFormData.name.trim(),
-        phone: editFormData.phone.trim(),
-        address: editFormData.address.trim(),
-      });
-      await refreshProfile();
-      setIsEditModalOpen(false);
-    } catch (saveError) {
-      setModalError(saveError?.response?.data?.message || saveError?.message || 'Unable to save profile right now. Please try again.');
-    } finally {
-      setIsSubmittingEdit(false);
-    }
-  };
-
   const handleLogout = () => {
     logout();
     navigate('/login');
@@ -400,8 +238,9 @@ const UserDashboard = () => {
         <div className="dashboard-content">
           <h1>Hello, {firstName}!</h1>
           <p>
-            Your contribution to a cleaner India matters. You&apos;ve helped divert <strong>{stats.wasteCollected}</strong>{' '}
-            of waste from landfills this month.
+            {assignedBin ? <>{assignedBin.address.street} · {assignedBin.fillLevel}% full · {assignedBin.lastCollectedAt
+              ? 'Last simulated pickup ' + new Date(assignedBin.lastCollectedAt).toLocaleString('en-IN')
+              : 'No pickup recorded yet'}</> : 'Collection updates'}
           </p>
         </div>
       </section>
@@ -414,9 +253,7 @@ const UserDashboard = () => {
               <p className="error-title">Unable to sync latest data</p>
               <p className="error-message">{error}</p>
             </div>
-            <button className="error-close" onClick={() => setError(null)} aria-label="Close error banner">
-              x
-            </button>
+
           </div>
         )}
 
@@ -425,11 +262,11 @@ const UserDashboard = () => {
             <div className="card profile-card">
               <div className="profile-header">
                 <div className="profile-avatar">
-                  <span className="avatar-icon">{profile?.name ? profile.name.charAt(0).toUpperCase() : 'C'}</span>
+                  {user?.profilePicture ? <img className="account-photo" src={user.profilePicture} alt="" /> : <span className="avatar-icon">{profile?.name ? profile.name.charAt(0).toUpperCase() : 'C'}</span>}
                 </div>
                 <div className="profile-meta">
                   <h2>{profile?.name}</h2>
-                  <p className="citizen-id">Verified Citizen ID: {profile?.citizenId}</p>
+                  <p className="citizen-id">Citizen ID: {profile?.citizenId}</p>
                 </div>
               </div>
 
@@ -457,7 +294,7 @@ const UserDashboard = () => {
                 </div>
               </div>
 
-              <button className="btn-edit" onClick={handleEditProfile} aria-label="Edit profile information">
+              <button className="btn-edit" onClick={() => setIsEditModalOpen(true)} aria-label="Edit profile information">
                 Edit Profile
               </button>
             </div>
@@ -465,11 +302,11 @@ const UserDashboard = () => {
             <div className="card status-card">
               <div className="status-header">
                 <h3>Route Status</h3>
-                <span className="status-badge">{assignedTruck?.status === 'paused' ? 'Paused' : 'On Track'}</span>
+                <span className="status-badge">{error ? 'Offline' : assignedTruck?.status === 'paused' ? 'Paused' : assignedTruck ? 'Simulated' : 'Waiting'}</span>
               </div>
               <div className="status-content">
-                <p className="vehicle-id">Collection Vehicle {assignedTruck?.registrationNumber || 'Loading...'}</p>
-                <p className="status-eta">ETA: {routeEta ? `${routeEta.minutes} min` : 'Calculating...'}</p>
+                <p className="vehicle-id">{assignedBin?.dispatch?.vehicleId ? 'Collection vehicle' : 'Route preview'} {assignedTruck?.registrationNumber || 'Loading...'}</p>
+                <p className="status-eta">Pickup ETA: {etaLabel}</p>
               </div>
               <div className="status-driver-panel">
                 <p><strong>Driver:</strong> {assignedTruck?.driverName || 'Not assigned'}</p>
@@ -477,13 +314,8 @@ const UserDashboard = () => {
                 <p><strong>Your Bin:</strong> {assignedBin?.binId || 'Not mapped yet'}</p>
               </div>
               <div className="progress-container">
-                <div className="progress-bar">
-                  <div className="progress-fill" style={{ width: routeEta ? `${Math.max(8, Math.min(100, 100 - routeEta.distanceKm * 24))}%` : '16%' }} />
-                </div>
                 <p className="status-location">
-                  {routeEta
-                    ? `Truck is ${routeEta.distanceKm.toFixed(2)} km away from your mapped bin.`
-                    : 'Fetching live location from your assigned route.'}
+                  {routeEta && !error ? routeEta.forwardDistanceKm.toFixed(2) + ' km ahead on the route' : etaLabel}
                 </p>
               </div>
             </div>
@@ -491,14 +323,16 @@ const UserDashboard = () => {
 
           <section className="main-column">
             <div className="card citizen-route-card">
-              <h3 className="card-title">My Route Live Map</h3>
+              <h3 className="card-title">Collection route · Simulation</h3>
+              <CollectionPoint selection={selection} onNearest={setNearest} />
+              {nearest && <p role="status">Nearest mapped point · {nearest.bin.address.street} · {Math.round(nearest.metres)} m in a straight line</p>}
               {assignedRoute && assignedTruck ? (
                 <>
                   <p className="citizen-route-caption">
-                    Showing only your assigned route: {assignedRoute.routeName} ({assignedRoute.routeId})
+                    Following {assignedRoute.routeName} ({assignedRoute.routeId})
                   </p>
                   <div className="citizen-route-map-wrap">
-                    <MapContainer center={routeMapCenter} zoom={13} style={{ height: '100%', width: '100%' }}>
+                    <MapContainer key={assignedRoute.routeId + assignedBin.binId} bounds={assignedRouteLine} boundsOptions={{ padding: [24, 24] }} style={{ height: '100%', width: '100%' }}>
                       <TileLayer
                         attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
                         url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
@@ -506,17 +340,17 @@ const UserDashboard = () => {
                       {assignedRouteLine.length > 1 && (
                         <Polyline positions={assignedRouteLine} pathOptions={{ color: '#0f7c21', weight: 6, opacity: 0.85 }} />
                       )}
-                      <Marker
-                        position={[assignedTruck.currentLocation.latitude, assignedTruck.currentLocation.longitude]}
+                      <RoadTruckMarker
+                        truck={assignedTruck} route={assignedRoute} updatedAt={liveRouteData.updatedAt}
                         icon={createCitizenTruckIcon()}
                       >
                         <Popup>
                           <strong>{assignedTruck.registrationNumber}</strong><br />
                           Driver: {assignedTruck.driverName}<br />
                           Mobile: {assignedTruck.driverContact || 'Not available'}<br />
-                          ETA to your bin: {routeEta ? `${routeEta.minutes} min` : 'Calculating'}
+                          ETA to your bin: {etaLabel}
                         </Popup>
-                      </Marker>
+                      </RoadTruckMarker>
                       {assignedBin?.location && (
                         <Marker position={[assignedBin.location.latitude, assignedBin.location.longitude]} icon={createCitizenBinIcon()}>
                           <Popup>
@@ -529,11 +363,11 @@ const UserDashboard = () => {
                   </div>
                 </>
               ) : (
-                <p className="citizen-route-caption">Loading your assigned route and live truck details...</p>
+                <p className="citizen-route-caption">{error || 'Loading collection points…'}</p>
               )}
             </div>
 
-            <div className="card">
+            <div className="card citizen-actions">
               <h3 className="card-title">Quick Actions</h3>
               <div className="actions-grid">
                 <button className="action-card" onClick={() => handleNavigate('/user/bins')}>
@@ -544,7 +378,7 @@ const UserDashboard = () => {
                 <button className="action-card" onClick={() => handleNavigate('/user/tracking')}>
                   <span className="action-icon">🚚</span>
                   <span className="action-label">Track Vehicle</span>
-                  <span className="action-desc">Live garbage truck route</span>
+                  <span className="action-desc">Follow the simulated truck</span>
                 </button>
                 <button className="action-card" onClick={() => handleNavigate('/user/complaints')}>
                   <span className="action-icon">❗</span>
@@ -562,41 +396,39 @@ const UserDashboard = () => {
             <div className="metrics-grid">
               <div className="metric-card">
                 <p className="metric-label">Complaints</p>
-                <p className="metric-value">{stats.complaintsSubmitted}</p>
+                <p className="metric-value">{complaintsReady ? stats.complaintsSubmitted : '—'}</p>
                 <p className="metric-sublabel">Total</p>
               </div>
               <div className="metric-card metric-card--alert">
                 <p className="metric-label">Open Issues</p>
-                <p className="metric-value">{stats.openComplaints}</p>
+                <p className="metric-value">{complaintsReady ? stats.openComplaints : '—'}</p>
                 <p className="metric-sublabel">Action Req</p>
               </div>
               <div className="metric-card">
                 <p className="metric-label">Resolved</p>
-                <p className="metric-value">{stats.resolvedComplaints}</p>
+                <p className="metric-value">{complaintsReady ? stats.resolvedComplaints : '—'}</p>
                 <p className="metric-sublabel">Completed</p>
               </div>
               <div className="metric-card">
                 <p className="metric-label">Nearest Bin</p>
-                <p className="metric-value">{stats.nearestBinDistance}</p>
-                <p className="metric-sublabel">Distance</p>
+                <p className="metric-value">{nearest ? Math.round(nearest.metres) + ' m' : '—'}</p>
+                <p className="metric-sublabel">{nearest ? nearest.bin.address.street : 'Use Find nearest point above'}</p>
               </div>
             </div>
 
-            <div className="card impact-card">
-              <h3 className="card-title">Community Impact Rank</h3>
-              <div className="impact-container">
-                <div className="impact-bar">
-                  <div className="impact-fill" style={{ width: `${impactProgress}%` }}>
-                    <span className="impact-label">Top {100 - impactProgress}%</span>
-                  </div>
-                </div>
-                <div className="impact-legend">
-                  <span>Novice</span>
-                  <span>Eco-Warrior</span>
-                  <span>{impactLabel}</span>
-                </div>
-              </div>
-            </div>
+            <section className="card collection-points">
+              <h3 className="card-title">Collection points on your route</h3>
+              {assignedRoute && <p>{assignedRoute.routeName}</p>}
+              {assignedRoute && liveRouteData?.bins?.some(bin => assignedRoute.binIds?.includes(bin.binId)) ? (
+                <ul>{liveRouteData.bins.filter(bin => assignedRoute.binIds.includes(bin.binId)).map(bin => (
+                  <li key={bin.binId}>
+                    <div><strong>{bin.address?.street || bin.binId}</strong><small>{bin.wasteType} waste</small></div>
+                    <span>{Number.isFinite(bin.fillLevel) ? bin.fillLevel + '% full' : 'Fill level unavailable'}</span>
+                  </li>
+                ))}</ul>
+              ) : <p>Collection point details are currently unavailable.</p>}
+              <button className="btn-link" onClick={() => navigate('/user/bins')}>Find a bin near me</button>
+            </section>
 
           </section>
 
@@ -604,17 +436,17 @@ const UserDashboard = () => {
             <div className="card">
               <h3 className="card-title">Recent Activity</h3>
               <div className="activity-list">
-                {activities.length === 0 && (
+                {(!complaintsReady || activities.length === 0) && (
                   <div className="activity-item">
                     <div className="activity-dot activity-dot--info">.</div>
                     <div className="activity-content">
-                      <h4>No Complaints Yet</h4>
+                      <h4>{complaintsReady ? 'No complaints yet' : 'Complaint history unavailable'}</h4>
                       <p>Your submitted complaint updates will appear here.</p>
-                      <span className="activity-time">Just now</span>
+
                     </div>
                   </div>
                 )}
-                {activities.map((item) => (
+                {complaintsReady && activities.map((item) => (
                   <div key={item.id} className="activity-item">
                     <div className={`activity-dot activity-dot--${item.status}`}>{item.status === 'success' ? 'V' : '.'}</div>
                     <div className="activity-content">
@@ -630,15 +462,7 @@ const UserDashboard = () => {
               </button>
             </div>
 
-            <div className="card help-card">
-              <h3>Need Assistance?</h3>
-              <p className="help-text">
-                If your complaint has not been addressed within 48 hours, you can escalate it to the Nodal Officer.
-              </p>
-              <button className="btn-escalate" onClick={() => handleNavigate('/user/complaints')}>
-                Raise Escalation
-              </button>
-            </div>
+            <CitizenContact />
 
             <button className="btn-save" onClick={handleLogout}>
               Logout
@@ -646,85 +470,7 @@ const UserDashboard = () => {
           </aside>
         </div>
 
-        {isEditModalOpen && (
-          <div className="modal-backdrop" onClick={handleCloseModal}>
-            <div className="modal-content" onClick={(event) => event.stopPropagation()}>
-              <div className="modal-header">
-                <h2 className="modal-title">Edit Profile</h2>
-                <button className="modal-close" onClick={handleCloseModal} aria-label="Close modal">
-                  x
-                </button>
-              </div>
-
-              <form className="modal-form" onSubmit={handleSaveProfile}>
-                {modalError && (
-                  <div
-                    style={{
-                      backgroundColor: '#ffebee',
-                      color: '#c62828',
-                      border: '1px solid #ef9a9a',
-                      borderRadius: '6px',
-                      padding: '10px 14px',
-                      marginBottom: '16px',
-                      fontSize: '0.88rem',
-                      fontWeight: '500',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '8px',
-                    }}
-                  >
-                    <span>⚠️</span>
-                    <span>{modalError}</span>
-                  </div>
-                )}
-                <div className="form-group">
-                  <label htmlFor="edit-name">Full Name</label>
-                  <input
-                    id="edit-name"
-                    type="text"
-                    name="name"
-                    value={editFormData.name}
-                    onChange={handleEditFormChange}
-                    required
-                  />
-                </div>
-
-                <div className="form-group">
-                  <label htmlFor="edit-phone">Phone Number</label>
-                  <input
-                    id="edit-phone"
-                    type="tel"
-                    name="phone"
-                    value={editFormData.phone}
-                    onChange={handleEditFormChange}
-                    required
-                  />
-                </div>
-
-                <div className="form-group">
-                  <label htmlFor="edit-address">Residential Address</label>
-                  <textarea
-                    id="edit-address"
-                    name="address"
-                    rows="3"
-                    value={editFormData.address}
-                    onChange={handleEditFormChange}
-                    required
-                  />
-                </div>
-
-                <div className="modal-footer">
-                  <button type="button" className="btn-cancel" onClick={handleCloseModal} disabled={isSubmittingEdit}>
-                    Cancel
-                  </button>
-                  <button type="submit" className="btn-save" disabled={isSubmittingEdit}>
-                    {isSubmittingEdit ? 'Saving...' : 'Save Changes'}
-                  </button>
-                </div>
-              </form>
-            </div>
-          </div>
-        )}
+        {isEditModalOpen && <AccountProfile onClose={() => setIsEditModalOpen(false)} />}
       </div>
     </main>
   );

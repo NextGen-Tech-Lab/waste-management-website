@@ -2,6 +2,10 @@ import mongoose from 'mongoose';
 
 const complaintSchema = new mongoose.Schema(
   {
+    submissionId: String,
+    submissionHash: { type: String, select: false },
+    evidencePending: Boolean,
+    triage: { type: mongoose.Schema.Types.Mixed },
     complaintId: {
       type: String,
       unique: true,
@@ -45,7 +49,7 @@ const complaintSchema = new mongoose.Schema(
         type: String,
         enum: ['Point'],
       },
-      coordinates: [Number],
+      coordinates: { type: [Number], default: undefined },
     },
     attachments: [
       {
@@ -112,6 +116,12 @@ const complaintSchema = new mongoose.Schema(
     timestamps: true,
   }
 );
+
+complaintSchema.index({ userId: 1, submissionId: 1 }, {
+  unique: true, partialFilterExpression: { submissionId: { $type: 'string' } },
+});
+complaintSchema.index({ evidencePending: 1 });
+complaintSchema.index({ 'triage.state': 1 });
 
 complaintSchema.pre('save', function addInitialHistory(next) {
   if (this.isNew && (!this.statusHistory || this.statusHistory.length === 0)) {

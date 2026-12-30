@@ -1,3 +1,9 @@
+import FleetComparison from '../components/FleetComparison';
+import CloudStatus from '../components/CloudStatus';
+import { watchFleet } from '../services/routeService';
+import DispatchQueue from '../components/DispatchQueue';
+import AccountProfile from '../components/AccountProfile.jsx';
+import RoadTruckMarker from '../components/RoadTruckMarker.jsx';
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../utils/useAuth.js';
@@ -63,39 +69,19 @@ const closePathIfNeeded = (path) => {
   return [...path, first];
 };
 
-const formatAddress = (addr) => {
-  if (!addr) return '';
-  if (typeof addr === 'string') return addr.trim();
-  if (typeof addr === 'object') {
-    const parts = [
-      addr.street,
-      addr.city,
-      addr.state,
-      addr.zipcode,
-      addr.country,
-    ]
-      .map((p) => (typeof p === 'string' ? p.trim() : ''))
-      .filter(Boolean);
-    return parts.join(', ');
-  }
-  return '';
-};
 
 const AdminDashboard = () => {
   const navigate = useNavigate();
-  const { user, logout, updateProfile, refreshProfile } = useAuth();
+  const { user, logout } = useAuth();
 
   const [loading, setLoading] = useState(true);
   const [activePanel, setActivePanel] = useState('analytics');
   const [logisticsError, setLogisticsError] = useState('');
-  const [liveFailureCount, setLiveFailureCount] = useState(0);
-  const [lastLiveSuccessAt, setLastLiveSuccessAt] = useState(0);
-
   const [liveSnapshot, setLiveSnapshot] = useState({
     city: 'Chennai',
     center: { latitude: DEFAULT_CHENNAI_CENTER[0], longitude: DEFAULT_CHENNAI_CENTER[1] },
     facility: null,
-    stats: { activeRoutes: 0, activeVehicles: 0, completedPickups: 0, binsNeedPickup: 0 },
+    stats: {},
     routes: [],
     trucks: [],
     bins: [],
@@ -107,42 +93,26 @@ const AdminDashboard = () => {
 
   // ── Admin Profile Edit ──────────────────────────────────────────────────
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
-  const [isSubmittingProfile, setIsSubmittingProfile] = useState(false);
-  const [profileError, setProfileError] = useState('');
-  const [profileSuccess, setProfileSuccess] = useState('');
-  const [profileForm, setProfileForm] = useState({ name: '', phone: '', address: '' });
 
   const fetchLiveSnapshot = async () => {
     try {
       const payload = await routeService.getLogisticsLiveData('chennai');
       setLiveSnapshot(payload);
-      setLiveFailureCount(0);
       setLogisticsError('');
-      setLastLiveSuccessAt(Date.now());
 
       if (payload?.trucks?.length > 0) {
         setSelectedTruckId((prev) => prev || payload.trucks[0].vehicleId);
       }
     } catch (error) {
-      setLiveFailureCount((previous) => {
-        const nextCount = previous + 1;
-        const hasLiveData = (liveSnapshot.trucks?.length || 0) > 0 && (liveSnapshot.routes?.length || 0) > 0;
-        const recentSuccess = Date.now() - lastLiveSuccessAt < 12000;
-        if (nextCount >= 3 && !hasLiveData && !recentSuccess) {
-          setLogisticsError('Unable to load live logistics stream. Please check backend.');
-        }
-        return nextCount;
-      });
+      setLogisticsError('Route updates unavailable. Any figures shown are from the last successful update.');
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    fetchLiveSnapshot();
-    const intervalId = setInterval(fetchLiveSnapshot, 1000);
-    return () => clearInterval(intervalId);
-  }, []);
+    if (activePanel !== 'comparison') return watchFleet(fetchLiveSnapshot);
+  }, [activePanel]);
 
   const adminName = useMemo(() => {
     const name = user?.name || 'Admin';
@@ -210,21 +180,8 @@ const AdminDashboard = () => {
     }, {});
   }, [liveSnapshot.routes]);
 
-  const shouldShowLogisticsError = useMemo(() => {
-    const hasLiveData = (liveSnapshot.trucks?.length || 0) > 0 && (liveSnapshot.routes?.length || 0) > 0;
-    return Boolean(logisticsError) && liveFailureCount >= 3 && !hasLiveData;
-  }, [logisticsError, liveFailureCount, liveSnapshot.trucks, liveSnapshot.routes]);
-
-  const wasteReductionProgress = useMemo(() => {
-    const totalBins = liveSnapshot.bins?.length || 0;
-    const completedPickups = liveSnapshot.stats?.completedPickups || 0;
-
-    if (!totalBins) {
-      return 0;
-    }
-
-    return Math.min(100, Math.round((completedPickups / totalBins) * 100));
-  }, [liveSnapshot.bins, liveSnapshot.stats?.completedPickups]);
+  const serviced = liveSnapshot.bins.filter(bin => bin.lastCollectedAt).length;
+  const coverage = liveSnapshot.bins.length ? Math.round(100 * serviced / liveSnapshot.bins.length) : null;
 
   const toggleLiveOperation = async (type, id, enabled) => {
     const pendingKey = `${type}:${id}`;
@@ -244,47 +201,6 @@ const AdminDashboard = () => {
   const handleAdminLogout = () => {
     logout();
     navigate('/login');
-  };
-
-  const handleOpenProfileModal = () => {
-    setProfileForm({
-      name: user?.name || '',
-      phone: user?.phone || '',
-      address: formatAddress(user?.address),
-    });
-    setProfileError('');
-    setProfileSuccess('');
-    setIsProfileModalOpen(true);
-  };
-
-  const handleProfileFormChange = (e) => {
-    const { name, value } = e.target;
-    setProfileForm((prev) => ({ ...prev, [name]: value }));
-  };
-
-  const handleSaveAdminProfile = async (e) => {
-    e.preventDefault();
-    if (!profileForm.name.trim()) {
-      setProfileError('Name is required.');
-      return;
-    }
-    setIsSubmittingProfile(true);
-    setProfileError('');
-    setProfileSuccess('');
-    try {
-      await updateProfile({
-        name: profileForm.name.trim(),
-        phone: profileForm.phone.trim(),
-        address: profileForm.address.trim(),
-      });
-      await refreshProfile();
-      setProfileSuccess('Profile updated successfully!');
-      setTimeout(() => setIsProfileModalOpen(false), 1000);
-    } catch (err) {
-      setProfileError(err?.response?.data?.message || 'Failed to save profile. Please try again.');
-    } finally {
-      setIsSubmittingProfile(false);
-    }
   };
 
   if (loading) {
@@ -325,6 +241,10 @@ const AdminDashboard = () => {
           >
             Education
           </button>
+          {liveSnapshot.operations?.comparisonAvailable && (
+            <button type="button" className={'admin-nav-link' + (activePanel === 'comparison' ? ' admin-nav-link--active' : '')}
+              onClick={() => setActivePanel('comparison')}>Comparison</button>
+          )}
           <button type="button" className="admin-nav-link" onClick={() => navigate('/admin/complaints')}>
             Complaint
           </button>
@@ -337,29 +257,31 @@ const AdminDashboard = () => {
             className="admin-avatar"
             aria-label="Edit admin profile"
             title="Edit Profile"
-            onClick={handleOpenProfileModal}
+            onClick={() => setIsProfileModalOpen(true)}
           >
-            {user?.name ? user.name.charAt(0).toUpperCase() : 'A'}
+            {user?.profilePicture ? <img className="account-photo" src={user.profilePicture} alt="" /> : user?.name?.charAt(0).toUpperCase() || 'A'}
           </button>
         </div>
       </header>
 
       <main className="admin-content">
+        {activePanel === 'comparison' ? <FleetComparison /> : <>
+        {logisticsError && <p role="alert" className="admin-logistics-error">{logisticsError}</p>}
         <section className="admin-hero">
           <div className="admin-hero-content">
-            <p className="admin-hero-label">Live Operations</p>
+            <p className="admin-hero-label">Collection simulation</p>
             <h1>
               {activePanel === 'logistics'
                 ? `Hello, ${adminName}. Chennai live map is backend-driven.`
                 : activePanel === 'education'
                 ? `Hello, ${adminName}. Manage educational content here.`
-                : `Hello, ${adminName}. Chennai control dashboard is in sync.`}
+                : `Hello, ${adminName}. Chennai collection overview.`}
             </h1>
             <p className="admin-hero-text">
               {activePanel === 'education'
-                ? 'Upload YouTube videos to help users learn waste management practices.'
+                ? 'Add videos to help users learn waste management practices.'
                 : activePanel === 'logistics'
-                ? 'Four closed-loop routes share one waste transfer facility, with one truck per route and continuous live updates.'
+                ? 'Track simulated vehicles and manage routes at the shared transfer facility.'
                 : 'Manage logistics, education, and system health in real-time.'}
             </p>
           </div>
@@ -374,7 +296,7 @@ const AdminDashboard = () => {
                 <span className="admin-kpi-badge admin-kpi-badge--ok">Closed Loop</span>
               </div>
               <p>Active Routes</p>
-              <h3>{liveSnapshot.stats?.activeRoutes || 0}</h3>
+              <h3>{liveSnapshot.stats?.activeRoutes ?? '—'}</h3>
             </article>
 
             <article className="admin-kpi-card">
@@ -382,16 +304,16 @@ const AdminDashboard = () => {
                 <span className="admin-kpi-icon">V</span>
               </div>
               <p>Active Vehicles</p>
-              <h3>{liveSnapshot.stats?.activeVehicles || 0}</h3>
+              <h3>{liveSnapshot.stats?.activeVehicles ?? '—'}</h3>
             </article>
 
             <article className="admin-kpi-card">
               <div className="admin-kpi-head">
                 <span className="admin-kpi-icon">P</span>
-                <span className="admin-kpi-badge admin-kpi-badge--ok">Live</span>
+                <span className="admin-kpi-badge admin-kpi-badge--ok">Simulation</span>
               </div>
-              <p>Completed Pickups</p>
-              <h3>{liveSnapshot.stats?.completedPickups || 0}</h3>
+              <p>Pickups this session</p>
+              <h3>{liveSnapshot.stats?.completedPickups ?? '—'}</h3>
             </article>
 
             <article className="admin-kpi-card">
@@ -400,10 +322,12 @@ const AdminDashboard = () => {
                 <span className="admin-kpi-badge admin-kpi-badge--danger">Priority</span>
               </div>
               <p>Bins Need Pickup</p>
-              <h3>{liveSnapshot.stats?.binsNeedPickup || 0}</h3>
+              <h3>{liveSnapshot.stats?.binsNeedPickup ?? '—'}</h3>
             </article>
           </section>
         )}
+
+        {activePanel !== 'education' && !logisticsError && <DispatchQueue snapshot={liveSnapshot} update={setLiveSnapshot} />}
 
         {activePanel === 'education' ? (
           <AdminEducationManagement />
@@ -434,27 +358,24 @@ const AdminDashboard = () => {
               <article className="admin-health-card">
                 <h3>System Health</h3>
                 <div className="admin-health-row">
-                  <span>API Gateway</span>
-                  <b>Online</b>
+                  <span>Logistics API</span>
+                  <b>{logisticsError ? 'Unavailable' : 'Connected'}</b>
                 </div>
                 <div className="admin-health-row">
-                  <span>Regional DB</span>
-                  <b>Online</b>
+                  <span>Database</span>
+                  <b>{logisticsError || liveSnapshot.databaseConnected == null ? 'Unknown' : liveSnapshot.databaseConnected ? 'Connected' : 'Disconnected'}</b>
                 </div>
-                <div className="admin-health-row">
-                  <span>GPS Tracking</span>
-                  <b>Live</b>
-                </div>
-                <p className="admin-health-sync">Updates every 2.5s from backend simulation stream</p>
+                <p className="admin-health-sync">Last simulation update · {liveSnapshot.updatedAt ? new Date(liveSnapshot.updatedAt).toLocaleTimeString() : 'Unavailable'}</p>
               </article>
 
+              <CloudStatus data={liveSnapshot.operations} offline={Boolean(logisticsError)} />
               <article className="admin-progress-card">
-                <h3>Waste Reduction Progress</h3>
+                <h3>Collection point coverage</h3>
                 <div className="admin-progress-track">
-                  <span style={{ width: `${wasteReductionProgress}%` }} />
+                  <span style={{ width: `${coverage ?? 0}%` }} />
                 </div>
                 <div className="admin-progress-meta">
-                  <b>{wasteReductionProgress}% completed</b>
+                  <b>{coverage == null ? 'Unavailable' : serviced + ' of ' + liveSnapshot.bins.length + ' points with a recorded pickup'}</b>
                   <span>{liveSnapshot.city}</span>
                 </div>
               </article>
@@ -469,7 +390,7 @@ const AdminDashboard = () => {
               </div>
             </div>
 
-            {shouldShowLogisticsError && <p className="admin-logistics-error">{logisticsError}</p>}
+
 
             <div className="admin-toggle-grid">
               <article className="admin-toggle-card">
@@ -592,9 +513,9 @@ const AdminDashboard = () => {
                   const route = routesById[truck.routeId];
                   const isOperational = truck.isEnabled !== false && (route?.isEnabled !== false);
                   return (
-                    <Marker
+                    <RoadTruckMarker
                       key={truck.vehicleId}
-                      position={[truck.currentLocation.latitude, truck.currentLocation.longitude]}
+                      truck={truck} route={route} updatedAt={liveSnapshot.updatedAt}
                       icon={createTruckIcon(truck.registrationNumber, route?.color || '#005f14', isOperational)}
                     >
                       <Tooltip direction="right" offset={[12, -8]} permanent>
@@ -608,7 +529,7 @@ const AdminDashboard = () => {
                         <strong>Speed:</strong> {truck.speedKmh} km/h<br />
                         <strong>State:</strong> {isOperational ? 'Running' : 'Paused'}
                       </Popup>
-                    </Marker>
+                    </RoadTruckMarker>
                   );
                 })}
               </MapContainer>
@@ -643,93 +564,11 @@ const AdminDashboard = () => {
             </div>
           </section>
         )}
+        </>}
       </main>
 
       {/* ── Admin Profile Modal ─────────────────────────────── */}
-      {isProfileModalOpen && (
-        <div className="admin-profile-backdrop" onClick={() => !isSubmittingProfile && setIsProfileModalOpen(false)}>
-          <div className="admin-profile-modal" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-labelledby="admin-profile-title">
-            <div className="admin-profile-modal-header">
-              <h2 id="admin-profile-title">Edit Admin Profile</h2>
-              <button
-                type="button"
-                className="admin-profile-close"
-                onClick={() => setIsProfileModalOpen(false)}
-                disabled={isSubmittingProfile}
-                aria-label="Close modal"
-              >
-                ✕
-              </button>
-            </div>
-
-            <div className="admin-profile-avatar-row">
-              <div className="admin-profile-avatar-circle">
-                {profileForm.name ? profileForm.name.charAt(0).toUpperCase() : 'A'}
-              </div>
-              <div>
-                <p className="admin-profile-role">Administrator</p>
-                <p className="admin-profile-email">{user?.email}</p>
-              </div>
-            </div>
-
-            <form className="admin-profile-form" onSubmit={handleSaveAdminProfile}>
-              <div className="admin-profile-field">
-                <label htmlFor="admin-edit-name">Full Name</label>
-                <input
-                  id="admin-edit-name"
-                  type="text"
-                  name="name"
-                  value={profileForm.name}
-                  onChange={handleProfileFormChange}
-                  placeholder="Enter your full name"
-                  required
-                />
-              </div>
-
-              <div className="admin-profile-field">
-                <label htmlFor="admin-edit-phone">Phone Number</label>
-                <input
-                  id="admin-edit-phone"
-                  type="tel"
-                  name="phone"
-                  value={profileForm.phone}
-                  onChange={handleProfileFormChange}
-                  placeholder="Enter phone number"
-                />
-              </div>
-
-              <div className="admin-profile-field">
-                <label htmlFor="admin-edit-address">Address</label>
-                <textarea
-                  id="admin-edit-address"
-                  name="address"
-                  rows="3"
-                  value={profileForm.address}
-                  onChange={handleProfileFormChange}
-                  placeholder="Enter your address"
-                />
-              </div>
-
-              {profileError && <p className="admin-profile-error">{profileError}</p>}
-              {profileSuccess && <p className="admin-profile-success">{profileSuccess}</p>}
-
-              <div className="admin-profile-actions">
-                <button
-                  type="button"
-                  className="admin-profile-cancel"
-                  onClick={() => setIsProfileModalOpen(false)}
-                  disabled={isSubmittingProfile}
-                >
-                  Cancel
-                </button>
-                <button type="submit" className="admin-profile-save" disabled={isSubmittingProfile}>
-                  {isSubmittingProfile ? 'Saving…' : 'Save Changes'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+      {isProfileModalOpen && <AccountProfile onClose={() => setIsProfileModalOpen(false)} />}
 
       <footer className="admin-footer">
         <div className="admin-footer-links">
@@ -738,7 +577,7 @@ const AdminDashboard = () => {
           <button type="button">Government Circulars</button>
           <button type="button">Contact Support</button>
         </div>
-        <p>© 2024 EcoManage India. All rights reserved.</p>
+        <p>© {new Date().getFullYear()} EcoManage India. All rights reserved.</p>
       </footer>
     </div>
   );

@@ -42,6 +42,11 @@ const userSchema = new mongoose.Schema(
       enum: ['user', 'admin'],
       default: 'user',
     },
+    preferredBinId: { type: String, maxlength: 80 },
+    ward: { type: String, trim: true, maxlength: 100 },
+    department: { type: String, trim: true, maxlength: 100 },
+    jobTitle: { type: String, trim: true, maxlength: 100 },
+    propertyType: { type: String, enum: ['', 'Apartment', 'Independent house', 'Shared residence', 'Other'] },
     profilePicture: {
       type: String,
       default: null,
@@ -65,7 +70,7 @@ const userSchema = new mongoose.Schema(
 // Hash password before saving
 userSchema.pre('save', async function (next) {
   if (!this.isModified('password')) {
-    next();
+    return next();
   }
   const salt = await bcryptjs.genSalt(parseInt(process.env.BCRYPT_ROUNDS) || 10);
   this.password = await bcryptjs.hash(this.password, salt);

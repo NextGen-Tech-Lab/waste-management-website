@@ -1,4 +1,5 @@
-import { S3Client, PutObjectCommand, HeadBucketCommand, ListObjectsV2Command } from '@aws-sdk/client-s3';
+import 'dotenv/config';
+import { S3Client, GetObjectCommand, PutObjectCommand, HeadBucketCommand, ListObjectsV2Command } from '@aws-sdk/client-s3';
 import { v4 as uuidv4 } from 'uuid';
 
 export const AWS_REGION = process.env.AWS_REGION || 'ap-south-1';
@@ -14,6 +15,7 @@ if (process.env.AWS_ACCESS_KEY_ID && process.env.AWS_SECRET_ACCESS_KEY) {
   clientConfig.credentials = {
     accessKeyId: process.env.AWS_ACCESS_KEY_ID,
     secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY,
+    sessionToken: process.env.AWS_SESSION_TOKEN,
   };
 }
 
@@ -73,6 +75,13 @@ export const uploadBase64ToS3 = async (base64String, filename = 'complaint.jpg')
 /**
  * Uploads raw buffer to S3
  */
+export const openComplaintImage = async (url) => {
+  const prefix = `https://${AWS_S3_BUCKET}.s3.${AWS_REGION}.amazonaws.com/complaints/`;
+  if (!url?.startsWith(prefix)) return null;
+  const key = 'complaints/' + url.slice(prefix.length);
+  return s3Client.send(new GetObjectCommand({ Bucket: AWS_S3_BUCKET, Key: key }));
+};
+
 export const uploadBufferToS3 = async (buffer, key, contentType = 'text/plain') => {
   const command = new PutObjectCommand({
     Bucket: AWS_S3_BUCKET,

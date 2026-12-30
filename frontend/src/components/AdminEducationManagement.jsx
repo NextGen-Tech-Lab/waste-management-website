@@ -45,7 +45,9 @@ const AdminEducationManagement = () => {
   const [loading, setLoading] = useState(true);
   const [openDialog, setOpenDialog] = useState(false);
   const [editingId, setEditingId] = useState(null);
-  const [selectedCategory, setSelectedCategory] = useState('waste_segregation');
+  const [source, setSource] = useState('youtube');
+  const [file, setFile] = useState(null);
+  const [saving, setSaving] = useState(false);
   const [previewUrl, setPreviewUrl] = useState(null);
   const [successMessage, setSuccessMessage] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
@@ -89,6 +91,9 @@ const AdminEducationManagement = () => {
   };
 
   const handleOpenDialog = (video = null) => {
+    setErrorMessage('');
+    setSource(video?.localFile ? 'file' : 'youtube');
+    setFile(null);
     if (video) {
       setEditingId(video._id);
       setFormData({
@@ -135,14 +140,25 @@ const AdminEducationManagement = () => {
 
   const handleSave = async () => {
     try {
-      if (!formData.title || !formData.description || !formData.videoURL) {
+      if (!formData.title.trim() || !formData.description.trim() || (source === 'youtube' ? !formData.videoURL : !editingId && !file)) {
         setErrorMessage('Please fill in all required fields');
         return;
       }
 
+      setSaving(true);
+      if (source === 'file' && !editingId) {
+        const data = new FormData();
+        for (const key of ['title', 'description', 'category']) data.append(key, formData[key]);
+        data.append('video', file);
+        await educationService.upload(data);
+        setSuccessMessage('Video uploaded as a draft.');
+        handleCloseDialog();
+        await fetchVideos();
+        return;
+      }
       const contentData = {
         ...formData,
-        videoURL: convertToEmbedUrl(formData.videoURL),
+        videoURL: source === 'youtube' ? convertToEmbedUrl(formData.videoURL) : undefined,
       };
 
       if (editingId) {
@@ -159,8 +175,7 @@ const AdminEducationManagement = () => {
     } catch (error) {
       console.error('Error saving video:', error);
       setErrorMessage(error.response?.data?.message || 'Failed to save video');
-      setTimeout(() => setErrorMessage(''), 3000);
-    }
+    } finally { setSaving(false); }
   };
 
   const handlePublish = async (videoId, currentPublishedStatus) => {
@@ -246,7 +261,7 @@ const AdminEducationManagement = () => {
           onClick={() => handleOpenDialog()}
           sx={{ mb: 2 }}
         >
-          + Add YouTube Video
+          + Add Video
         </Button>
       </Box>
 
@@ -265,7 +280,7 @@ const AdminEducationManagement = () => {
             {videos.length === 0 ? (
               <TableRow>
                 <TableCell colSpan={4} align="center" sx={{ py: 3 }}>
-                  No videos uploaded yet. Add your first YouTube video!
+                  No videos uploaded yet. Add your first video!
                 </TableCell>
               </TableRow>
             ) : (
@@ -318,11 +333,12 @@ const AdminEducationManagement = () => {
       </TableContainer>
 
       {/* Add/Edit Dialog */}
-      <Dialog open={openDialog} onClose={handleCloseDialog} maxWidth="sm" fullWidth>
+      <Dialog open={openDialog} onClose={saving ? undefined : handleCloseDialog} maxWidth="sm" fullWidth>
         <DialogTitle>
-          {editingId ? 'Edit Video' : 'Add YouTube Video'}
+          {editingId ? 'Edit Video' : 'Add Video'}
         </DialogTitle>
         <DialogContent sx={{ pt: 2 }}>
+          {errorMessage && <Alert severity="error">{errorMessage}</Alert>}
           <TextField
             fullWidth
             label="Video Title"
@@ -360,7 +376,18 @@ const AdminEducationManagement = () => {
             ))}
           </Select>
 
-          <TextField
+          {!editingId && <Select fullWidth value={source} inputProps={{ 'aria-label': 'Video source' }} onChange={e => { setSource(e.target.value); setErrorMessage(''); }}>
+            <MenuItem value="youtube">YouTube link</MenuItem><MenuItem value="file">Upload a local file</MenuItem>
+          </Select>}
+          {source === 'file' && !editingId && <Box sx={{ my: 2 }}>
+            <label>Video file (MP4 or WebM, up to 20 MB)
+              <input type="file" accept="video/mp4,video/webm" onChange={event => {
+                const chosen = event.target.files[0];
+                if (chosen?.size > 20000000) { setErrorMessage('Maximum video size is 20 MB.'); event.target.value = ''; setFile(null); }
+                else { setFile(chosen); setErrorMessage(''); }
+              }} />
+            </label></Box>}
+          {source === 'youtube' && <TextField
             fullWidth
             label="YouTube URL or Video ID"
             name="videoURL"
@@ -369,10 +396,10 @@ const AdminEducationManagement = () => {
             margin="normal"
             placeholder="e.g., https://www.youtube.com/watch?v=dQw4w9WgXcQ or just dQw4w9WgXcQ"
             helperText="Paste the full YouTube link or just the video ID"
-          />
+          />}
 
           {/* Preview */}
-          {previewUrl && previewUrl.includes('youtube.com/embed') && (
+          {source === 'youtube' && previewUrl && previewUrl.includes('youtube.com/embed') && (
             <Box sx={{ mt: 2 }}>
               <Box sx={{ fontSize: '0.9rem', color: '#666', mb: 1 }}>Preview:</Box>
               <Box sx={{ position: 'relative', paddingBottom: '56.25%', height: 0, overflow: 'hidden' }}>
@@ -396,8 +423,8 @@ const AdminEducationManagement = () => {
           )}
         </DialogContent>
         <DialogActions sx={{ p: 2 }}>
-          <Button onClick={handleCloseDialog}>Cancel</Button>
-          <Button onClick={handleSave} variant="contained" color="primary">
+          <Button disabled={saving} onClick={handleCloseDialog}>Cancel</Button>
+          <Button disabled={saving} onClick={handleSave} variant="contained" color="primary">
             {editingId ? 'Update' : 'Add'} Video
           </Button>
         </DialogActions>
